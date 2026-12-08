@@ -9,7 +9,7 @@
 [![License](https://img.shields.io/badge/license-BSD--2--Clause-blue?style=for-the-badge)](#-license)
 [![Language](https://img.shields.io/badge/language-C--%20(Cmm)-5e5086?style=for-the-badge)](#-what-is-cmm)
 [![Compiler](https://img.shields.io/badge/compiler-GHC-orange?style=for-the-badge)](https://www.haskell.org/ghc/)
-[![gmm](https://img.shields.io/badge/gmm-v4.3-success?style=for-the-badge)](https://github.com/DASKR515/C-minus-minus/releases)
+[![gmm](https://img.shields.io/badge/gmm-v4.4-success?style=for-the-badge)](https://github.com/DASKR515/C-minus-minus/releases)
 [![Status](https://img.shields.io/badge/status-active-brightgreen?style=for-the-badge)](#-project-status)
 
 [📚 Examples](https://github.com/DASKR515/C-minus-minus/tree/main/example) ·
@@ -262,7 +262,7 @@ cc main.o -o app -no-pie -lm -lc
 | `stg_*` symbols | present | absent |
 | `libgmp`, `libffi`, `libiconv` | pulled in | not pulled in |
 | Toolchain setup | manual | downloaded automatically on first run |
-| Project file | none | `conf.hmm` |
+| Project file | none | `conf.gmm` |
 
 ### What gmm can do
 
@@ -270,14 +270,16 @@ cc main.o -o app -no-pie -lm -lc
 |---|---|
 | 🏗️ **Build & run** | `gmm -br`, `gmm -r`, exit codes propagate to your shell and CI |
 | 👀 **Watch mode** | `gmm -w -r` rebuilds and reruns on every change |
-| 🧾 **Projects** | `gmm init` writes a `conf.hmm`, `gmm clean` removes build files |
+| 🧱 **Object files** | `gmm -c main.cmm` compiles to `.o` without linking |
+| 🔄 **Library update** | `gmm update-h` fetches changed headers from [`gmm/libgmm`](gmm/libgmm); add `-n` to only check |
+| 🧾 **Projects** | `gmm init` writes a `conf.gmm`, `gmm clean` removes build files |
 | 🩺 **Diagnostics** | `gmm doctor`, `-n` (dry run), `-time`, `-verbose` |
 | 🎯 **Targets** | native, Linux ELF, shared object (`.so`) — never a silent cross-build |
 | 📦 **Packages** | `.deb`, `.rpm`, `.apk`, `.tar.xz`, `gmm.exe`, plus a `man gmm` page |
 
 **Recommendation:** prefer `gmm` over calling `ghc` directly for standalone Cmm programs. Plain `ghc -no-hs-main` isn't wrong — it's what gmm uses for the compile step — but it links the full Haskell RTS on top every time, for no benefit if your program never touches Haskell.
 
-Installation, every flag, the `conf.hmm` format and all commands are documented in the [gmm README](gmm/) and in the `gmm(1)` manual page.
+Installation, every flag, the `conf.gmm` format and all commands are documented in the [gmm README](gmm/) and in the `gmm(1)` manual page.
 
 ---
 
