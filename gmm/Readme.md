@@ -1,4 +1,6 @@
-# gmm (GHC C-- Manager) v4.2
+# gmm (GHC C-- Manager) v4.4
+
+> **New in 4.4:** compile to object files only with [`-c`](#object-files-only--c), update the bundled library from GitHub with [`gmm update-h`](#updating-the-library-update-h), and the project file is now named `conf.gmm` (rename your old `conf.hmm`, it is no longer read).
 
 > **First run (Linux, macOS, Windows):** if no toolchain is found, `gmm` downloads the official GHC 9.12.4 bindist by itself and unpacks it into its installation directory. No manual steps, no Chocolatey. Point it at your own GHC with `GMM_GHC` if you prefer.
 > **Linux/macOS:** a C compiler (`gcc` or `clang`) must be installed, because the final link is done by the system toolchain (or set `GMM_CC`).
@@ -117,13 +119,13 @@ Because `cc` has no notion of the Haskell RTS, it links only what the object fil
 
 | Format | File | Install |
 | --- | --- | --- |
-| Debian / Ubuntu | `gmm_<ver>_<arch>.deb` | `sudo dpkg -i gmm_4.2_amd64.deb` |
-| Fedora / RHEL / openSUSE | `gmm-<ver>-1.<arch>.rpm` | `sudo rpm -i gmm-4.2-1.x86_64.rpm` |
-| Alpine | `gmm_<ver>_<arch>.apk` | `sudo apk add --allow-untrusted gmm_4.2_x86_64.apk` |
+| Debian / Ubuntu | `gmm_<ver>_<arch>.deb` | `sudo dpkg -i gmm_4.4_amd64.deb` |
+| Fedora / RHEL / openSUSE | `gmm-<ver>-1.<arch>.rpm` | `sudo rpm -i gmm-4.4-1.x86_64.rpm` |
+| Alpine | `gmm_<ver>_<arch>.apk` | `sudo apk add --allow-untrusted gmm_4.4_x86_64.apk` |
 | Any Linux | `gmm-<ver>-linux-<arch>.tar.xz` | unpack, copy `gmm` to `/usr/bin`, `gmm.1` to `/usr/share/man/man1` |
 | Windows | `gmm.exe` | put it anywhere in `PATH` |
 
-Linux packages exist for `amd64` and `arm64`. They install the binary as `/usr/bin/gmm` and the manual page as `/usr/share/man/man1/gmm.1.gz`, so `man gmm` works right after installing. The `.apk` is unsigned, hence `--allow-untrusted`.
+Linux packages exist for `amd64` and `arm64`. They install the binary as `/usr/bin/gmm` and the manual page as `/usr/share/man/man1/gmm.1.gz`, so `man gmm` works right after installing. `build.sh` signs the `.apk` with your own key; install its public key in `/etc/apk/keys/`, or use `--allow-untrusted`.
 
 > `gmm` itself uses `/usr/local/bin/gmm` as a *directory* for its downloaded toolchain, so the binary is deliberately installed in `/usr/bin`, not in `/usr/local/bin`.
 
@@ -146,9 +148,10 @@ go build -o gmm.exe main.go
 On every build `gmm` needs a GHC and a C compiler. It looks for them in this order:
 
 1. `GMM_GHC` in the environment (with `GMM_CC` / `GMM_LLVM` if set).
-2. A `sit.txt` file in an installation directory (it records the resolved `GHC=`, `CC=` and `LLVM=` paths).
-3. A `Ghc/` directory inside an installation directory.
-4. Otherwise: **download and unpack GHC 9.12.4** for the host platform into `Ghc/` of the first writable installation directory, and write `sit.txt`.
+2. A system `ghc` found in `PATH`.
+3. A `sit.txt` file in an installation directory (it records the resolved `GHC=`, `CC=` and `LLVM=` paths).
+4. A `Ghc/` directory inside an installation directory.
+5. Otherwise: **download and unpack GHC 9.12.4** for the host platform into `Ghc/` of the first writable installation directory, and write `sit.txt`.
 
 Installation directories, first writable one wins:
 
@@ -158,11 +161,11 @@ Installation directories, first writable one wins:
 | Linux / macOS | `/usr/local/bin/gmm`, then `~/.local/share/gmm` |
 | Windows | `%ProgramFiles(x86)%\gmm` |
 
-Automatic download is available for Windows x86_64, Linux x86_64, Linux aarch64 and macOS arm64. For Windows arm64 and macOS x86_64 no bindist is published; install GHC yourself and set `GMM_GHC`.
+Automatic download is available for Windows x86_64, Linux x86_64, Linux aarch64, macOS x86_64 and macOS arm64. For Windows arm64 no bindist is published; install GHC yourself and set `GMM_GHC`.
 
 > **Network access is required only for the first setup**, and so are write permissions to the installation directory (administrator rights on Windows, or root for `/usr/local/bin/gmm`; without root, gmm falls back to `~/.local/share/gmm` on Linux). `gmm -n` (dry run) never downloads anything.
 
-A system `ghc` found in `PATH` is **not** picked up automatically; use `GMM_GHC=$(which ghc)` to use it. The C compiler, by contrast, is found in `PATH` (`gcc`, then `clang`, then `cc`) unless `GMM_CC` is set.
+A system `ghc` found in `PATH` is picked up automatically, so nothing is downloaded when the machine already has one. The C compiler is found in `PATH` (`gcc`, then `clang`, then `cc`) unless `GMM_CC` is set.
 
 Run `gmm doctor` at any time to see what was found (see [Doctor](#doctor)).
 
@@ -186,13 +189,13 @@ build/gmm_<ver>_<arch>.apk
 
 The version is read from `main.go`. The `.deb`, `.rpm` and `.apk` files are built with [nfpm](https://nfpm.goreleaser.com); if it is missing, the script installs it with `go install` (needs network) and otherwise skips those three formats. Set `GMM_LICENSE=<name>` to record a license in the packages.
 
-`libgmm/` is embedded into the executable using Go's `embed` package and extracted automatically into a temporary directory at runtime. It is removed when the process exits.
+`libgmm/` is embedded into the executable using Go's `embed` package and extracted automatically into a temporary directory at runtime. Files downloaded by `gmm update-h` are copied over the embedded ones. The directory is removed when the process exits.
 
 ## Environment variables
 
 | Variable | Purpose |
 | --- | --- |
-| `GMM_HOME` | Installation directory that holds `Ghc/` and `sit.txt`. |
+| `GMM_HOME` | Installation directory that holds `Ghc/`, `libgmm/` and `sit.txt`. |
 | `GMM_GHC` | Path to a `ghc` binary. Skips the bundled toolchain lookup entirely. |
 | `GMM_CC` | Path to the C compiler driver used for assembling and linking. |
 | `GMM_LLVM` | Path to the LLVM `opt` tool, used with `-llvm`. |
@@ -214,6 +217,7 @@ USAGE:
   gmm [flags] clean | -clean
   gmm [flags] init | -init
   gmm doctor | -doctor
+  gmm [flags] update-h | -update-h
 ```
 
 Running `gmm` with no input file prints a short error and a pointer to `gmm -h`, not the full help.
@@ -222,14 +226,15 @@ Running `gmm` with no input file prints a short error and a pointer to `gmm -h`,
 
 | Command | Description |
 | --- | --- |
-| `build`, `b`, `-b` | Build the project described by `conf.hmm`. |
-| `bc`, `-bc` | Build using `conf.hmm` and clean the `.o` files this run created. |
+| `build`, `b`, `-b` | Build the project described by `conf.gmm`. |
+| `bc`, `-bc` | Build using `conf.gmm` and clean the `.o` files this run created. |
 | `run`, `r`, `-r`, `-run` | Run the output executable, or a named one. Combined with a build command, runs it after a successful build. |
-| `br`, `-br` | Build using `conf.hmm` and immediately execute the binary. |
-| `watch`, `w`, `-w`, `-watch` | Rebuild whenever the source, a header or `conf.hmm` changes. With `-r`, also run after every successful build. |
+| `br`, `-br` | Build using `conf.gmm` and immediately execute the binary. |
+| `watch`, `w`, `-w`, `-watch` | Rebuild whenever the source, a header or `conf.gmm` changes. With `-r`, also run after every successful build. |
 | `clean`, `-clean` | Remove the files gmm produces for this project (objects and output). |
-| `init`, `-init` | Write a `conf.hmm` from the current command line. |
+| `init`, `-init` | Write a `conf.gmm` from the current command line. |
 | `doctor`, `-doctor` | Check the toolchain and environment, then exit. |
+| `update-h`, `-update-h` | Compare the library files with GitHub and download the ones that differ. With `-n`, only check. |
 
 ## Flags
 
@@ -240,6 +245,7 @@ Running `gmm` with no input file prints a short error and a pointer to `gmm -h`,
 | `-I <path>` | Add an include directory for headers. Repeatable. |
 | `-D <name[=val]>` | Define a preprocessor macro. Repeatable. |
 | `-S` | Emit assembly (`.s`) instead of building an executable/library. |
+| `-c` | Compile to object files (`.o`) only, without linking. |
 | `-libs <libs>` | Comma-separated system libraries or paths to link with. Repeatable. |
 | `-keep-obj` | Keep intermediate object files (`.o`) after linking. |
 | `-llvm` | Use the GHC LLVM backend (`-fllvm`) during C-- compilation. |
@@ -249,7 +255,7 @@ Running `gmm` with no input file prints a short error and a pointer to `gmm -h`,
 | `-ld-opt <flags>` | Extra comma-separated flags passed to the linker. Repeatable. |
 | `-strip` | Strip symbols from the linked output. |
 | `-arg <value>` | Argument given to the program started by `-r` / `-br`. Repeatable. |
-| `-f`, `-force` | Let `init` overwrite an existing `conf.hmm`. |
+| `-f`, `-force` | Let `init` overwrite an existing `conf.gmm`. |
 | `-n`, `-dry-run` | Print the commands that would run without running anything. |
 | `-time` | Print how long each build phase took. |
 | `-verbose` | Echo every external command before it runs. |
@@ -293,24 +299,52 @@ gmm -ld-opt=-Xlinker -ld-opt=-Bsymbolic -o C="so" -o app main.cmm
 
 `gmm -br` and `gmm -r NAME` return the built program's own exit code, so they compose with shell scripts and CI. `Ctrl-C` during a run goes to the program, not to `gmm`.
 
+## Object files only (`-c`)
+
+```bash
+gmm -c main.cmm              # → main.o
+gmm -c -o out.o main.cmm     # → out.o
+gmm -c -b                    # objects for the project in conf.gmm
+```
+
+`-c` compiles and stops before linking. It produces the C-- object, one `x_c.o` for every `x.c` in `cfiles`, and `cmmath.o` when the source uses `cmmath.h`. These objects are kept.
+
+`-o` renames the C-- object only when the name ends in `.o` or `.obj`; any other output name (for example `output = app` in `conf.gmm`) is ignored by `-c`. With `-S`, assembly is emitted instead.
+
+## Updating the library (`update-h`)
+
+```bash
+gmm update-h -n      # only check, write nothing
+gmm update-h         # check and download what differs
+```
+
+`gmm` compares every library file with [`gmm/libgmm`](https://github.com/DASKR515/C-minus-minus/tree/main/gmm/libgmm) on the `main` branch, using the same SHA that git does. Each file is reported as `OK`, `OLD` or `NEW`, and only `OLD` and `NEW` files are downloaded. All downloads are verified before anything is written.
+
+The files are stored in `libgmm/` inside an [installation directory](#toolchain-setup) and take priority over the copies embedded in the binary.
+
+* A network connection is required, and GitHub limits the number of anonymous requests per hour.
+* A file deleted on GitHub is not deleted from your machine.
+* After installing a newer `gmm`, run `update-h` again (or delete that `libgmm/` folder) so old downloads do not hide newer embedded files.
+* This updates the library files only, not the `gmm` program itself.
+
 ## Watch mode
 
 ```bash
 gmm -w -r            # rebuild and rerun on every change
 ```
 
-`gmm` fingerprints the input file, the quoted `#include` files it can find (recursively), the C sources and `conf.hmm`, polls twice a second, and rebuilds when anything changes. A failed build is reported and the watcher keeps waiting. `Ctrl-C` stops it.
+`gmm` fingerprints the input file, the quoted `#include` files it can find (recursively), the C sources and `conf.gmm`, polls twice a second, and rebuilds when anything changes. A failed build is reported and the watcher keeps waiting. `Ctrl-C` stops it.
 
 ## Clean and init
 
 ```bash
 gmm clean            # remove objects and the output
 gmm -n clean         # only show what would be removed
-gmm -init -o app -opt 2 -libs m main.cmm   # write conf.hmm
-gmm -init -f ...     # overwrite an existing conf.hmm
+gmm -init -o app -opt 2 -libs m main.cmm   # write conf.gmm
+gmm -init -f ...     # overwrite an existing conf.gmm
 ```
 
-`clean` never touches your sources, C files or pre-built objects. `init` defaults the input to `main.cmm` and writes exactly the keys listed in [conf.hmm](#confhmm-api-specification) from the current command line.
+`clean` never touches your sources, C files or pre-built objects. `init` defaults the input to `main.cmm` and writes exactly the keys listed in [conf.gmm](#confgmm-api-specification) from the current command line.
 
 ## Doctor
 
@@ -371,9 +405,9 @@ The second means functions in the library cannot be overridden by another librar
 
 ---
 
-# `conf.hmm` API Specification
+# `conf.gmm` API Specification
 
-`conf.hmm` is the project configuration file for `gmm`.
+`conf.gmm` is the project configuration file for `gmm`.
 
 ## Syntax Rules
 
@@ -410,9 +444,9 @@ The second means functions in the library cannot be overridden by another librar
 
 Unknown keys are ignored, so a config written for a newer gmm still loads.
 
-## Actual `conf.hmm` Example
+## Actual `conf.gmm` Example
 
-```hmm
+```gmm
 # Configuration for gmm build system
 
 input  = main.cmm
@@ -432,7 +466,7 @@ strip   = true
 
 Add a line like `objs = linkL.o` when your build needs a pre-compiled object; every listed object must exist, and a missing one is reported by name rather than at link time.
 
-`gmm` looks for `conf.hmm` next to the input file first, then in the current directory. Command-line flags override values from the file, and command-line values from multiple flags accumulate rather than overwrite (command-line include directories, macros and libraries come first).
+`gmm` looks for `conf.gmm` next to the input file first, then in the current directory. Command-line flags override values from the file, and command-line values from multiple flags accumulate rather than overwrite (command-line include directories, macros and libraries come first).
 
 ---
 
@@ -479,7 +513,7 @@ main() {
 }
 ```
 
-```hmm
+```gmm
 input  = main.cmm
 output = app
 cfiles = helper.c
@@ -507,7 +541,7 @@ printf '1\n2 1 1 2\n1\n2\n1 2 1\n' | ./dijkstra
 
 ## gmm vs. plain ghc
 
-| Feature | Plain `ghc` | `gmm 4.2` |
+| Feature | Plain `ghc` | `gmm 4.4` |
 | --- | --- | --- |
 | Standalone Cmm compilation | ✅ | ✅ |
 | RTS-free native binaries | ❌ | ✅ |
@@ -515,9 +549,11 @@ printf '1\n2 1 1 2\n1\n2\n1 2 1\n' | ./dijkstra
 | Automatic header discovery | ❌ | ✅ |
 | Embedded `stdc--.h` v3.0.0 | ❌ | ✅ |
 | Embedded `cmmath.h` v1.0.4 | ❌ | ✅ |
-| Project configuration (`conf.hmm`, `init`) | ❌ | ✅ |
+| Project configuration (`conf.gmm`, `init`) | ❌ | ✅ |
 | Integrated execution (`-r`, `-br`) | ❌ | ✅ |
 | Watch mode (`-w`) | ❌ | ✅ |
+| Object files only (`-c`) | ✅ | ✅ |
+| Library update (`update-h`) | ❌ | ✅ |
 | Exit code propagation | ❌ | ✅ |
 | Scoped Obj cleanup (`-bc`, `clean`) | ❌ | ✅ |
 | Environment check (`doctor`) | ❌ | ✅ |
@@ -545,7 +581,7 @@ printf '1\n2 1 1 2\n1\n2\n1 2 1\n' | ./dijkstra
 | `cmmath.h` | **v1.0.4** | Native math interface for Cmm providing wrappers around standard `math.h`. |
 | `ret.h` | — | Calling-convention macros used by `stdc--.h` for tail calls and returns. |
 
-All files are embedded into the `gmm` executable and extracted automatically at runtime. `cmmath.c` is only compiled when your source includes `cmmath.h`, so programs that don't use math never pay for it.
+All files are embedded into the `gmm` executable and extracted automatically at runtime. Newer versions can be fetched with [`gmm update-h`](#updating-the-library-update-h). `cmmath.c` is only compiled when your source includes `cmmath.h`, so programs that don't use math never pay for it.
 
 ---
 
@@ -558,7 +594,7 @@ man gmm            # after installing a package
 man ./gmm.1        # straight from the source tree
 ```
 
-It covers every command, flag, `conf.hmm` key, target, environment variable, exit code and the toolchain lookup in detail.
+It covers every command, flag, `conf.gmm` key, target, environment variable, exit code and the toolchain lookup in detail.
 
 ---
 
