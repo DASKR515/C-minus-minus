@@ -4,7 +4,9 @@ import (
 	"archive/tar"
 	"bufio"
 	"context"
+	"crypto/sha1"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -29,7 +31,7 @@ var libFS embed.FS
 const (
 	Author     = "DASKR"
 	Repository = "https://github.com/DASKR515/C-minus-minus"
-	Version    = "4.3"
+	Version    = "4.4"
 
 	ghcWinURL   = "https://downloads.haskell.org/~ghc/9.12.4/ghc-9.12.4-x86_64-unknown-mingw32-int_native.tar.xz"
 	ghcLinuxURL = "https://downloads.haskell.org/~ghc/9.12.4/ghc-9.12.4-x86_64-deb11-linux.tar.xz"
@@ -50,7 +52,10 @@ const (
 	// llvmVersionRange is what GHC 9.12 accepts for the LLVM backend.
 	llvmVersionRange = "13-20"
 
-	confFileName = "conf.hmm"
+	confFileName = "conf.gmm"
+	// libUpdateAPI lists the library folder that `gmm update-h` follows.
+	libUpdateAPI = "https://api.github.com/repos/DASKR515/C-minus-minus/contents/gmm/libgmm"
+	libUpdateRef = "main"
 	// DefaultTargetOutput keeps the historical "a.out" name for executables.
 	DefaultTargetOutput = "a.out"
 )
@@ -78,6 +83,7 @@ type Config struct {
 	CleanBuild bool
 	RunAfter   bool
 	EmitASM    bool
+	ObjOnly    bool
 	Verbose    bool
 	Strip      bool
 	Timings    bool
@@ -272,6 +278,7 @@ USAGE:
   gmm [flags] clean | -clean
   gmm [flags] init | -init
   gmm doctor | -doctor
+  gmm [flags] update-h | -update-h
 
 FLAGS:
   -o <file>        Specify output binary name or target format (e.g. -o app or -o C="dll").
@@ -287,10 +294,11 @@ FLAGS:
   -I <path>        Add include directory for header files (.h). Can be used multiple times.
   -D <name[=val]>  Define a macro for the C-- preprocessor. Can be used multiple times.
   -S               Emit assembly code (.s) instead of building an executable/library.
-  -b               Build project using configuration from 'conf.hmm'.
+  -c               Compile to object files (.o) only, without linking.
+  -b               Build project using configuration from 'conf.gmm'.
   -bc              Build project and clean ONLY object files dynamically created by gmm in this run.
   -r, -run         Run the output executable.
-  -br              Build project using conf.hmm and execute the binary immediately upon success.
+  -br              Build project using conf.gmm and execute the binary immediately upon success.
   -libs <libs>     Comma-separated list of additional system libraries or paths to link with.
                    Can be used multiple times.
   -keep-obj        Keep intermediate object files (.o) after linking instead of deleting them.
@@ -301,19 +309,21 @@ FLAGS:
   -ld-opt <f>      Comma-separated extra flags passed to the linker. Can be used multiple times.
   -strip           Strip symbols from the linked output.
   -arg <value>     Argument given to the program started by -r / -br. Can be used multiple times.
-  -w, -watch       Rebuild whenever the source, a header or conf.hmm changes (Ctrl-C to stop).
+  -w, -watch       Rebuild whenever the source, a header or conf.gmm changes (Ctrl-C to stop).
                    Combine with -r to run the program after every successful build.
   -clean           Remove the files gmm produces for this project (objects and the output).
-  -init            Write a conf.hmm from the current command line.
-  -f, -force       Let -init overwrite an existing conf.hmm.
+  -init            Write a conf.gmm from the current command line.
+  -f, -force       Let -init overwrite an existing conf.gmm.
   -n, -dry-run     Print the commands that would run without running anything.
   -time            Print how long each build phase took.
   -verbose         Echo every external command before it runs.
   -doctor          Check the toolchain and the environment, then exit.
+  -update-h        Compare the library files with GitHub (gmm/libgmm) and download
+                   the ones that differ. Combine with -n to only check.
   -v, -version     Display version and developer information.
   -h, -help        Display this help message and exit.
 
-CONF.HMM KEYS:
+CONF.GMM KEYS:
   input=<file.cmm>          output=<name>            target=<native|exe|dll|linux|so>
   includes=<d1,d2>          defines=<D1,D2>          cfiles=<a.c,b.c>
   libs=<m,pthread>          keepobj=<true|false>     emitasm=<true|false>
@@ -322,7 +332,7 @@ CONF.HMM KEYS:
   ghcopts=<f1,f2>           ldopts=<f1,f2>           objs=<a.o,b.o>
 
 ENVIRONMENT:
-  GMM_HOME      Installation directory that holds 'Ghc/' and 'sit.txt'.
+  GMM_HOME      Installation directory that holds 'Ghc/', 'libgmm/' and 'sit.txt'.
   GMM_GHC       Path to a ghc binary (skips the bundled toolchain lookup).
   GMM_CC        Path to the C compiler driver used for assembling/linking.
   GMM_LLVM      Path to the LLVM 'opt' tool.
@@ -1095,6 +1105,8 @@ type cliFlags struct {
 	defines     arrayFlags
 	libs        arrayFlags
 	emitASM     bool
+	objOnly     bool
+	updateH     bool
 	keepObj     bool
 	version     bool
 	useLLVM     bool
@@ -1149,6 +1161,16 @@ func flagSpecs() []flagSpec {
 		{names: []string{"s"}, boolean: true, assigned: func(c *cliFlags, v string) error {
 			b, err := strconv.ParseBool(v)
 			c.emitASM = b
+			return err
+		}},
+		{names: []string{"c"}, boolean: true, assigned: func(c *cliFlags, v string) error {
+			b, err := strconv.ParseBool(v)
+			c.objOnly = b
+			return err
+		}},
+		{names: []string{"update-h"}, boolean: true, assigned: func(c *cliFlags, v string) error {
+			b, err := strconv.ParseBool(v)
+			c.updateH = b
 			return err
 		}},
 		{names: []string{"keep-obj", "keepobj"}, boolean: true, assigned: func(c *cliFlags, v string) error {
@@ -1656,12 +1678,261 @@ func extractEmbeddedLibs() (string, error) {
 
 		return os.WriteFile(outPath, data, 0644)
 	})
+	if err == nil {
+		// Files downloaded by `gmm update-h` win over the embedded copies.
+		err = overlayUpdatedLibs(tempDir)
+	}
 	if err != nil {
 		os.RemoveAll(tempDir)
 		return "", err
 	}
 
 	return tempDir, nil
+}
+
+// ---------------------------------------------------------------------------
+// Library update (update-h)
+// ---------------------------------------------------------------------------
+
+// remoteEntry is one item of the GitHub "contents" API answer.
+type remoteEntry struct {
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	SHA         string `json:"sha"`
+	DownloadURL string `json:"download_url"`
+	relPath     string
+}
+
+// updatedLibDir returns the libgmm folder written by update-h, or "" when no
+// update was ever installed.
+func updatedLibDir() string {
+	for _, dir := range installDirCandidates() {
+		candidate := filepath.Join(dir, "libgmm")
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func overlayUpdatedLibs(destDir string) error {
+	libDir := updatedLibDir()
+	if libDir == "" {
+		return nil
+	}
+	return filepath.WalkDir(libDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		// Leftovers of an interrupted update are not library files.
+		if d.IsDir() || strings.HasPrefix(d.Name(), ".gmm-") {
+			return nil
+		}
+		relPath, err := filepath.Rel(libDir, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		outPath := filepath.Join(destDir, relPath)
+		if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
+			return err
+		}
+		return os.WriteFile(outPath, data, 0644)
+	})
+}
+
+// gitBlobSHA hashes data the way git does, so a local file can be compared
+// with the sha GitHub reports without downloading it.
+func gitBlobSHA(data []byte) string {
+	h := sha1.New()
+	fmt.Fprintf(h, "blob %d\x00", len(data))
+	h.Write(data)
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func httpGetBytes(url string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", fmt.Sprintf("gmm/%s (+%s)", Version, Repository))
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			return nil, errors.New("GitHub rate limit reached, try again later")
+		}
+		return nil, fmt.Errorf("bad HTTP status: %s", resp.Status)
+	}
+	return io.ReadAll(resp.Body)
+}
+
+// listRemoteLibs returns every file below gmm/libgmm, sub folders included.
+func listRemoteLibs(sub string) ([]remoteEntry, error) {
+	url := libUpdateAPI
+	if sub != "" {
+		url += "/" + sub
+	}
+	data, err := httpGetBytes(url + "?ref=" + libUpdateRef)
+	if err != nil {
+		return nil, err
+	}
+	var entries []remoteEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return nil, fmt.Errorf("unexpected answer from GitHub: %w", err)
+	}
+
+	var files []remoteEntry
+	for _, e := range entries {
+		e.relPath = e.Name
+		if sub != "" {
+			e.relPath = sub + "/" + e.Name
+		}
+		switch e.Type {
+		case "file":
+			files = append(files, e)
+		case "dir":
+			nested, err := listRemoteLibs(e.relPath)
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, nested...)
+		}
+	}
+	return files, nil
+}
+
+// localLibData returns the copy of a library file that a build would use now.
+func localLibData(libDir, relPath string) ([]byte, error) {
+	if libDir != "" {
+		data, err := os.ReadFile(filepath.Join(libDir, filepath.FromSlash(relPath)))
+		if err == nil || !os.IsNotExist(err) {
+			return data, err
+		}
+	}
+	return libFS.ReadFile("libgmm/" + relPath)
+}
+
+// writeFileAtomic never leaves a half written library file behind.
+func writeFileAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".gmm-update-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0644); err != nil && runtime.GOOS != "windows" {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// updateLibs downloads only the files whose content differs from GitHub. With
+// -n it reports the differences and writes nothing.
+func updateLibs() int {
+	fmt.Println("Checking library files on GitHub...")
+	remote, err := listRemoteLibs("")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: checking for updates: %v\n", err)
+		return 1
+	}
+	if len(remote) == 0 {
+		fmt.Fprintln(os.Stderr, "error: no library files found on GitHub")
+		return 1
+	}
+
+	libDir := updatedLibDir()
+	var outdated []remoteEntry
+	for _, e := range remote {
+		data, err := localLibData(libDir, e.relPath)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			fmt.Printf("  [ NEW ] %s\n", e.relPath)
+		case err != nil:
+			fmt.Fprintf(os.Stderr, "error: reading %s: %v\n", e.relPath, err)
+			return 1
+		case gitBlobSHA(data) != e.SHA:
+			fmt.Printf("  [ OLD ] %s\n", e.relPath)
+		default:
+			fmt.Printf("  [ OK  ] %s\n", e.relPath)
+			continue
+		}
+		outdated = append(outdated, e)
+	}
+
+	if len(outdated) == 0 {
+		fmt.Println("All library files are up to date")
+		return 0
+	}
+	if execMode.DryRun {
+		fmt.Printf("%d file(s) would be updated\n", len(outdated))
+		return 0
+	}
+
+	if libDir == "" {
+		for _, dir := range installDirCandidates() {
+			if dirIsWritable(dir) {
+				libDir = filepath.Join(dir, "libgmm")
+				break
+			}
+		}
+	}
+	if libDir == "" {
+		fmt.Fprintln(os.Stderr, "error: no writable installation directory found; set GMM_HOME to a writable path")
+		return 1
+	}
+
+	// Download and verify everything first: a failure changes nothing.
+	targets := make([]string, len(outdated))
+	contents := make([][]byte, len(outdated))
+	for i, e := range outdated {
+		target, err := safeJoin(libDir, e.relPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		data, err := httpGetBytes(e.DownloadURL)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: downloading %s: %v\n", e.relPath, err)
+			return 1
+		}
+		if gitBlobSHA(data) != e.SHA {
+			fmt.Fprintf(os.Stderr, "error: %s does not match the GitHub checksum, try again in a few minutes\n", e.relPath)
+			return 1
+		}
+		targets[i], contents[i] = target, data
+	}
+
+	for i, target := range targets {
+		if err := writeFileAtomic(target, contents[i]); err != nil {
+			fmt.Fprintf(os.Stderr, "error: writing %s: %v\n", target, err)
+			return 1
+		}
+		fmt.Println("Updated", target)
+	}
+	fmt.Printf("%d file(s) updated\n", len(outdated))
+	return 0
 }
 
 func fileExists(path string) bool {
@@ -1689,7 +1960,7 @@ func cleanupArtifacts(artifacts []Artifact, keep bool) {
 }
 
 // ---------------------------------------------------------------------------
-// conf.hmm
+// conf.gmm
 // ---------------------------------------------------------------------------
 
 func findConfigFile(inputFile string) string {
@@ -1708,9 +1979,9 @@ func findConfigFile(inputFile string) string {
 	return ""
 }
 
-// parseBoolValue merges a boolean conf.hmm key into dst. A key can only turn an
+// parseBoolValue merges a boolean conf.gmm key into dst. A key can only turn an
 // option on: an option already enabled on the command line (-llvm, -br, ...)
-// is never switched off again by a "false" stored in conf.hmm.
+// is never switched off again by a "false" stored in conf.gmm.
 func parseBoolValue(key, val string, dst *bool) error {
 	var on bool
 	switch strings.ToLower(val) {
@@ -2090,6 +2361,12 @@ func emitAssembly(cfg Config, tp ToolPaths, tempDir, inputDir, baseName string) 
 	return nil
 }
 
+// isObjectName reports whether -o names an object file (used by -c).
+func isObjectName(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return ext == ".o" || ext == ".obj"
+}
+
 // buildOnce compiles and links the project one time. Every failure is returned
 // instead of exiting, so the caller can clean up and -watch can keep going.
 func buildOnce(cfg Config, tp ToolPaths, tempDir, inputDir, baseName string, sw *Stopwatch) (err error) {
@@ -2103,10 +2380,13 @@ func buildOnce(cfg Config, tp ToolPaths, tempDir, inputDir, baseName string, sw 
 	defer func() {
 		// A failed build never leaves half written objects behind, even
 		// with -keep-obj.
-		cleanupArtifacts(created, err == nil && cfg.KeepObj)
+		cleanupArtifacts(created, err == nil && (cfg.KeepObj || cfg.ObjOnly))
 	}()
 
 	mainObjFile := filepath.Join(inputDir, baseName+".o")
+	if cfg.ObjOnly && isObjectName(cfg.Output) {
+		mainObjFile = cfg.Output
+	}
 	trackArtifact(mainObjFile, &created)
 	if cerr := compileWithGHC(tp.GHC, cfg.InputFile, mainObjFile, tempDir, cfg); cerr != nil {
 		if !isExitError(cerr) {
@@ -2137,6 +2417,16 @@ func buildOnce(cfg Config, tp ToolPaths, tempDir, inputDir, baseName string, sw 
 		}
 		linkObjs = append(linkObjs, mathObj)
 		sw.Lap("cmmath")
+	}
+
+	if cfg.ObjOnly {
+		// -c stops here: report the objects and skip linking.
+		if !execMode.DryRun {
+			for _, obj := range linkObjs {
+				fmt.Println("Object file saved to", obj)
+			}
+		}
+		return nil
 	}
 
 	linkObjs = append(linkObjs, cfg.ExtraObjs...)
@@ -2176,7 +2466,7 @@ func buildAndRun(cfg Config, tp ToolPaths, tempDir, inputDir, baseName string) i
 	}
 	sw.Report()
 
-	if cfg.RunAfter && !cfg.EmitASM {
+	if cfg.RunAfter && !cfg.EmitASM && !cfg.ObjOnly {
 		if cfg.IsShared() {
 			fmt.Fprintf(os.Stderr, "warning: %s is a shared object, not running it\n", cfg.Output)
 			return 0
@@ -2243,7 +2533,7 @@ func cleanProject(cfg Config, inputDir, baseName string) int {
 	return 0
 }
 
-// renderConfFile turns the current configuration into conf.hmm text, using the
+// renderConfFile turns the current configuration into conf.gmm text, using the
 // same keys parseHMMFile understands.
 func renderConfFile(cfg Config) string {
 	var b strings.Builder
@@ -2593,6 +2883,9 @@ func main() {
 	if flags.doctor || (len(flags.positional) > 0 && strings.EqualFold(flags.positional[0], "doctor")) {
 		os.Exit(runDoctor())
 	}
+	if flags.updateH || (len(flags.positional) > 0 && strings.EqualFold(flags.positional[0], "update-h")) {
+		os.Exit(updateLibs())
+	}
 
 	isBuildMode := flags.buildCmd || flags.buildClean || flags.buildRun || flags.watch
 	isOnlyRunMode := flags.runCmd && !isBuildMode
@@ -2601,6 +2894,7 @@ func main() {
 
 	cfg := Config{
 		EmitASM:    flags.emitASM,
+		ObjOnly:    flags.objOnly,
 		KeepObj:    flags.keepObj,
 		UseLLVM:    flags.useLLVM,
 		UseRTS:     flags.useRTS,
@@ -2677,7 +2971,7 @@ func main() {
 		args = args[1:]
 	}
 
-	// Command line values win over the ones stored in conf.hmm.
+	// Command line values win over the ones stored in conf.gmm.
 	cliLibs := append([]string{}, cfg.Libs...)
 	cliIncludes := append([]string{}, cfg.Includes...)
 	cliDefines := append([]string{}, cfg.Defines...)
@@ -2696,7 +2990,7 @@ func main() {
 		confPath = findConfigFile("")
 	}
 	if isInitMode {
-		// init writes a fresh conf.hmm; the old one must not leak into it.
+		// init writes a fresh conf.gmm; the old one must not leak into it.
 		confPath = ""
 	}
 	if confPath != "" && cfg.Verbose {
@@ -2785,7 +3079,9 @@ func main() {
 		cfg.Output = DefaultTargetOutput
 		cfg.OutputSet = false
 	}
-	if cfg.IsShared() || cfg.TargetType == "linux" || cfg.TargetType == "exe" {
+	if cfg.ObjOnly && isObjectName(cfg.Output) {
+		// -c -o name.o: keep the name, no executable extension is added.
+	} else if cfg.IsShared() || cfg.TargetType == "linux" || cfg.TargetType == "exe" {
 		if !cfg.OutputSet || cfg.Output == DefaultTargetOutput {
 			cfg.Output = resolveOutputName(baseName, cfg.TargetType)
 		} else {
