@@ -1,0 +1,243 @@
+/* 
+	type.hmm - Expressive numeric types & stateful cells for bare-metal Cmm 
+	by jabir AKA DASKR
+
+	The system controls the type system a lot I know that it is beautiful names
+
+
+	note!{ This code is still experimental and still has problems }
+
+	ver <0.1.0a>
+
+*/
+#ifndef CMM_TYPE_H
+#define CMM_TYPE_H
+
+#include "Cmm.h"
+#define u16   bits16
+#define u32   bits32
+#define u64   bits64
+
+#define i8    I8
+#define i16   I16
+#define i32   I32
+#define i64   I64
+
+#define f32   F_
+#define f64   D_
+#define word  W_
+
+// standalone section block builders (one block per item) ?shortcut SSBB
+#define text(sym, literal) \
+    section "rodata" { \
+        sym: bits8[] literal; \
+    }
+
+#define slot64(sym) \
+    section "bss" { \
+        sym: bits64; \
+    }
+
+#define slot64_init(sym, v) \
+    section "data" { \
+        sym: bits64 v; \
+    }
+
+#define islot64(sym) \
+    section "bss" { \
+        sym: I64; \
+    }
+
+#define islot64_init(sym, v) \
+    section "data" { \
+        sym: I64 v; \
+    }
+
+#define buf_bytes(sym, nbytes) \
+    section "bss" { \
+        sym: bits8[nbytes]; \
+    }
+
+#define OK        0
+#define ERR_ZERO  1
+#define ERR_OVF   2
+#define ERR_UNF   3
+#define ERR_RANGE 4
+
+//Stateful Numeric Cells (each field in its own standalone block)
+#define cell64(name) \
+    section "bss" { \
+        name##_val: bits64; \
+    } \
+    section "bss" { \
+        name##_flg: bits64; \
+    }
+
+#define cell64_init(name, v, f) \
+    section "data" { \
+        name##_val: bits64 v; \
+    } \
+    section "data" { \
+        name##_flg: bits64 f; \
+    }
+
+#define icell64(name) \
+    section "bss" { \
+        name##_val: I64; \
+    } \
+    section "bss" { \
+        name##_flg: bits64; \
+    }
+
+#define icell64_init(name, v, f) \
+    section "data" { \
+        name##_val: I64 v; \
+    } \
+    section "data" { \
+        name##_flg: bits64 f; \
+    }
+
+// Accessors & State Helpers
+#define val(x)          bits64[x##_val]
+#define put(x, v)       bits64[x##_val] = (v)
+
+#define ival(x)         I64[x##_val]
+#define iput(x, v)      I64[x##_val] = (v)
+
+#define flg(x)          bits64[x##_flg]
+#define put_flg(x, f)   bits64[x##_flg] = (f)
+
+#define heal(x)         bits64[x##_flg] = OK
+#define ok(x)           (bits64[x##_flg] == OK)
+#define bad(x)          (bits64[x##_flg] != OK)
+
+// Dedicated Scratch Blocks (required once at top-level)
+#define num_arena() \
+    section "bss" { _num_s0: bits64; } \
+    section "bss" { _num_s1: bits64; } \
+    section "bss" { _num_s2: bits64; } \
+    section "bss" { _num_s3: bits64; }
+
+#define U64_MAX 0xffffffffffffffff
+#define I64_MAX 0x7fffffffffffffff
+#define I64_MIN 0x8000000000000000
+
+// Unsigned 64-bit Safe & Saturating Arithmetic
+#define safe_add(dst, a, b) \
+    bits64[_num_s0] = (a); \
+    bits64[_num_s1] = (b); \
+    bits64[_num_s2] = bits64[_num_s0] + bits64[_num_s1]; \
+    if (bits64[_num_s2] < bits64[_num_s0]) { \
+        bits64[dst##_flg] = ERR_OVF; \
+    } else { \
+        bits64[dst##_val] = bits64[_num_s2]; \
+        bits64[dst##_flg] = OK; \
+    }
+
+#define safe_sub(dst, a, b) \
+    bits64[_num_s0] = (a); \
+    bits64[_num_s1] = (b); \
+    if (bits64[_num_s0] < bits64[_num_s1]) { \
+        bits64[dst##_flg] = ERR_UNF; \
+    } else { \
+        bits64[dst##_val] = bits64[_num_s0] - bits64[_num_s1]; \
+        bits64[dst##_flg] = OK; \
+    }
+
+#define sat_add(dst, a, b) \
+    bits64[_num_s0] = (a); \
+    bits64[_num_s1] = (b); \
+    bits64[_num_s2] = bits64[_num_s0] + bits64[_num_s1]; \
+    if (bits64[_num_s2] < bits64[_num_s0]) { \
+        bits64[dst##_val] = U64_MAX; \
+        bits64[dst##_flg] = ERR_OVF; \
+    } else { \
+        bits64[dst##_val] = bits64[_num_s2]; \
+        bits64[dst##_flg] = OK; \
+    }
+
+#define sat_sub(dst, a, b) \
+    bits64[_num_s0] = (a); \
+    bits64[_num_s1] = (b); \
+    if (bits64[_num_s0] < bits64[_num_s1]) { \
+        bits64[dst##_val] = 0; \
+        bits64[dst##_flg] = ERR_UNF; \
+    } else { \
+        bits64[dst##_val] = bits64[_num_s0] - bits64[_num_s1]; \
+        bits64[dst##_flg] = OK; \
+    }
+
+#define safe_mul(dst, a, b) \
+    bits64[_num_s0] = (a); \
+    bits64[_num_s1] = (b); \
+    if (bits64[_num_s0] == 0 || bits64[_num_s1] == 0) { \
+        bits64[dst##_val] = 0; \
+        bits64[dst##_flg] = OK; \
+    } else { \
+        bits64[_num_s2] = bits64[_num_s0] * bits64[_num_s1]; \
+        bits64[_num_s3] = bits64[_num_s2] / bits64[_num_s0]; \
+        if (bits64[_num_s3] != bits64[_num_s1]) { \
+            bits64[dst##_flg] = ERR_OVF; \
+        } else { \
+            bits64[dst##_val] = bits64[_num_s2]; \
+            bits64[dst##_flg] = OK; \
+        } \
+    }
+
+#define safe_div(dst, a, b) \
+    bits64[_num_s0] = (a); \
+    bits64[_num_s1] = (b); \
+    if (bits64[_num_s1] == 0) { \
+        bits64[dst##_flg] = ERR_ZERO; \
+    } else { \
+        bits64[dst##_val] = bits64[_num_s0] / bits64[_num_s1]; \
+        bits64[dst##_flg] = OK; \
+    }
+// Signed 64-bit Safe Operations (using %lt and %gt)
+#define isafe_add(dst, a, b) \
+    I64[_num_s0] = (a); \
+    I64[_num_s1] = (b); \
+    I64[_num_s2] = I64[_num_s0] + I64[_num_s1]; \
+    if (%gt(I64[_num_s1], 0::I64) && %lt(I64[_num_s2], I64[_num_s0])) { \
+        bits64[dst##_flg] = ERR_OVF; \
+    } else { \
+        if (%lt(I64[_num_s1], 0::I64) && %gt(I64[_num_s2], I64[_num_s0])) { \
+            bits64[dst##_flg] = ERR_UNF; \
+        } else { \
+            I64[dst##_val] = I64[_num_s2]; \
+            bits64[dst##_flg] = OK; \
+        } \
+    }
+
+#define isafe_sub(dst, a, b) \
+    I64[_num_s0] = (a); \
+    I64[_num_s1] = (b); \
+    I64[_num_s2] = I64[_num_s0] - I64[_num_s1]; \
+    if (%lt(I64[_num_s1], 0::I64) && %lt(I64[_num_s2], I64[_num_s0])) { \
+        bits64[dst##_flg] = ERR_OVF; \
+    } else { \
+        if (%gt(I64[_num_s1], 0::I64) && %gt(I64[_num_s2], I64[_num_s0])) { \
+            bits64[dst##_flg] = ERR_UNF; \
+        } else { \
+            I64[dst##_val] = I64[_num_s2]; \
+            bits64[dst##_flg] = OK; \
+        } \
+    }
+
+#define iclamp(dst, v, lo, hi) \
+    I64[_num_s0] = (v); \
+    I64[_num_s1] = (lo); \
+    I64[_num_s2] = (hi); \
+    if (%lt(I64[_num_s0], I64[_num_s1])) { \
+        I64[dst##_val] = I64[_num_s1]; \
+        bits64[dst##_flg] = ERR_RANGE; \
+    } else { \
+        if (%gt(I64[_num_s0], I64[_num_s2])) { \
+            I64[dst##_val] = I64[_num_s2]; \
+            bits64[dst##_flg] = ERR_RANGE; \
+        } else { \
+            I64[dst##_val] = I64[_num_s0]; \
+            bits64[dst##_flg] = OK; \
+        } \
+    }
+#endif
