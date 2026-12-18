@@ -17,7 +17,7 @@ This project follows the established conventions of the Cmmath library in this e
 | File | Purpose |
 |------|---------|
 | `gmm` | Cmm build tool (existing) |
-| `Qlua.h` | Public Cmm interface - macros wrapping foreign C calls to ql_* functions, constants/macros mirroring Lua API |
+| `Qlua.hmm` | Public Cmm interface - macros wrapping foreign C calls to ql_* functions, constants/macros mirroring Lua API |
 | `Qlua.c` | Implementation layer - C functions that call actual Lua 5.4.8 API functions, following Cmmath.c style |
 | `Readme.md` | This file - introduction, usage, compilation, linking |
 | `wiki.md` | Comprehensive API documentation for all exposed functions/macros/types |
@@ -51,7 +51,7 @@ Include the header and use `ql_*` macros which expand to `foreign "C" ql_*`. Fol
 ```C
 #include "Cmm.h"
 #include "stdc--.h"
-#include "Qlua.h"
+#include "Qlua.hmm"
 
 section "bss" { L: bits64; }
 section "bss" { res: bits32; }
