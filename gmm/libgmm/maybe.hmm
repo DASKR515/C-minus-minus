@@ -1,0 +1,177 @@
+/*
+	maybe.hmm - Tagged maybe cells on top of type.hmm for bare-metal Cmm
+
+  by DASKR
+  <0.1>
+*/
+#ifndef CMM_MAYBE_H
+#define CMM_MAYBE_H
+
+#include "type.hmm"
+
+// Tags
+#define M_NONE  0
+#define M_U64   1
+#define M_I64   2
+#define M_F64   3
+#define M_PTR   4
+
+// Type mismatch flag (type.hmm uses 0..4)
+#define ERR_TYPE 5
+
+// SSBB layout (strictly one item per section block)
+#define maybe_slot(name) \
+    section "bss" { name##_val: bits64; } \
+    section "bss" { name##_tag: bits64; } \
+    section "bss" { name##_flg: bits64; }
+
+#define maybe_seed(name, tag, val_expr, flg_expr) \
+    section "data" { name##_val: bits64 val_expr; } \
+    section "data" { name##_tag: bits64 tag; } \
+    section "data" { name##_flg: bits64 flg_expr; }
+
+// Writers (no trailing ';')
+#define nuke_val(x) \
+    bits64[x##_val] = 0; \
+    bits64[x##_tag] = M_NONE; \
+    bits64[x##_flg] = OK
+
+#define load_u64(x, v) \
+    bits64[x##_val] = (v); \
+    bits64[x##_tag] = M_U64; \
+    bits64[x##_flg] = OK
+
+#define load_i64(x, v) \
+    I64[x##_val] = (v); \
+    bits64[x##_tag] = M_I64; \
+    bits64[x##_flg] = OK
+
+#define load_f64(x, v) \
+    f64[x##_val] = (v); \
+    bits64[x##_tag] = M_F64; \
+    bits64[x##_flg] = OK
+
+#define load_f64_bits(x, raw_bits) \
+    bits64[x##_val] = (raw_bits); \
+    bits64[x##_tag] = M_F64; \
+    bits64[x##_flg] = OK
+
+#define load_ptr(x, p) \
+    bits64[x##_val] = (p); \
+    bits64[x##_tag] = M_PTR; \
+    bits64[x##_flg] = OK
+
+// Inspectors & state predicates
+#define probe_tag(x)    bits64[x##_tag]
+#define raw_val(x)      bits64[x##_val]
+#define raw_ival(x)     I64[x##_val]
+#define raw_fval(x)     f64[x##_val]
+#define tag_is(x, t)    (bits64[x##_tag] == (t))
+#define has_val(x)      (bits64[x##_tag] != M_NONE)
+
+#define maybe_poison(x, err) \
+    bits64[x##_val] = 0; \
+    bits64[x##_tag] = M_NONE; \
+    bits64[x##_flg] = (err)
+
+// type.hmm-aware wrappers
+#define safe_add_m(dst, a, b) \
+    if (tag_is(a, M_U64) && tag_is(b, M_U64)) { \
+        safe_add(dst, bits64[a##_val], bits64[b##_val]); \
+        if (bad(dst)) { \
+            bits64[dst##_val] = 0; \
+            bits64[dst##_tag] = M_NONE; \
+        } else { \
+            bits64[dst##_tag] = M_U64; \
+        } \
+    } else { \
+        maybe_poison(dst, ERR_TYPE); \
+    }
+
+#define safe_sub_m(dst, a, b) \
+    if (tag_is(a, M_U64) && tag_is(b, M_U64)) { \
+        safe_sub(dst, bits64[a##_val], bits64[b##_val]); \
+        if (bad(dst)) { \
+            bits64[dst##_val] = 0; \
+            bits64[dst##_tag] = M_NONE; \
+        } else { \
+            bits64[dst##_tag] = M_U64; \
+        } \
+    } else { \
+        maybe_poison(dst, ERR_TYPE); \
+    }
+
+#define isafe_add_m(dst, a, b) \
+    if (tag_is(a, M_I64) && tag_is(b, M_I64)) { \
+        isafe_add(dst, I64[a##_val], I64[b##_val]); \
+        if (bad(dst)) { \
+            bits64[dst##_val] = 0; \
+            bits64[dst##_tag] = M_NONE; \
+        } else { \
+            bits64[dst##_tag] = M_I64; \
+        } \
+    } else { \
+        maybe_poison(dst, ERR_TYPE); \
+    }
+
+#define isafe_sub_m(dst, a, b) \
+    if (tag_is(a, M_I64) && tag_is(b, M_I64)) { \
+        isafe_sub(dst, I64[a##_val], I64[b##_val]); \
+        if (bad(dst)) { \
+            bits64[dst##_val] = 0; \
+            bits64[dst##_tag] = M_NONE; \
+        } else { \
+            bits64[dst##_tag] = M_I64; \
+        } \
+    } else { \
+        maybe_poison(dst, ERR_TYPE); \
+    }
+
+// Strict equality with aliasing-safe snapshot (dst may equal a or b)
+#define same_breed(dst, a, b) \
+    bits64[_num_s0] = bits64[a##_tag]; \
+    bits64[_num_s1] = bits64[b##_tag]; \
+    bits64[_num_s2] = bits64[a##_val]; \
+    bits64[_num_s3] = bits64[b##_val]; \
+    if (bits64[_num_s0] != bits64[_num_s1]) { \
+        bits64[dst##_val] = 0; \
+    } else { \
+        if (bits64[_num_s0] == M_NONE) { \
+            bits64[dst##_val] = 1; \
+        } else { \
+            if (bits64[_num_s2] == bits64[_num_s3]) { \
+                bits64[dst##_val] = 1; \
+            } else { \
+                bits64[dst##_val] = 0; \
+            } \
+        } \
+    } \
+    bits64[dst##_tag] = M_U64; \
+    bits64[dst##_flg] = OK
+
+#endif
+
+/*
+  Note!
+  
+	Requirements:
+	- Requires num_arena() once at top-level (used by safe_*_m and same_breed
+	  via _num_s0.._num_s3 from type.hmm).
+	- Thread-safety warning: cells and _num_s0.._num_s3 are globals; concurrent
+	  access from multiple threads is unsafe.
+
+	Macro convention:
+	- Statement macros never end with ';' so callers always supply ';' cleanly.
+	- *_m wrappers check tags first (ERR_TYPE on mismatch), keep the original
+	  error code in dst##_flg on arithmetic failure (e.g. ERR_OVF, ERR_UNF),
+	  and zero dst##_val / set dst##_tag = M_NONE.
+	- same_breed snapshots a and b into _num_s0.._num_s3 before writing dst,
+	  so dst == a or dst == b is safe. Note for M_F64: bit-exact comparison
+	  (+0.0 != -0.0, NaN == NaN).
+
+	Not yet supported (v0.1):
+	- safe_mul_m, safe_div_m, isafe_mul_m, isafe_div_m
+	- sat_add_m, sat_sub_m
+	- Arithmetic / comparison operations on M_F64 and M_PTR
+
+*/
