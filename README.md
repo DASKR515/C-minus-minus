@@ -21,12 +21,6 @@
 
 ---
 
-## 📑 Contents
-
-[Overview](#-overview) · [A note from the author](#-a-note-from-the-author) · [What is Cmm?](#-what-is-cmm) · [Quick start](#-quick-start) · [The RTS problem](#-the-rts-problem) · [Hello World](#-hello-world) · [stdc--.h and cmmath.h](#-stdch-and-cmmathh) · [gmm](#-gmm) · [What's inside](#-whats-inside) · [Roadmap](#-roadmap) · [Resources](#-resources) · [Contributing](#-contributing)
-
----
-
 ## 🧭 Overview
 
 **C-- (Cmm) Language Reference** is a community-driven documentation project about **C-- (Cmm)**, the native intermediate representation used inside the **Glasgow Haskell Compiler (GHC)**.
