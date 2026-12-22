@@ -1,0 +1,231 @@
+#include "Cmm.h"
+#include "stdc--.h"
+#include "maybe.hmm"
+
+num_arena()
+
+maybe_slot(cell_none)
+maybe_slot(cell_u_max)
+maybe_slot(cell_u_one)
+maybe_slot(cell_u_zero)
+maybe_slot(cell_u_ten)
+maybe_slot(cell_u_four)
+maybe_slot(cell_i_max)
+maybe_slot(cell_i_min)
+maybe_slot(cell_i_one)
+maybe_slot(cell_i_neg_one)
+maybe_slot(cell_i_ten)
+maybe_slot(cell_i_three)
+maybe_slot(cell_f_val)
+maybe_slot(cell_f_direct)
+maybe_slot(cell_f_pos_zero)
+maybe_slot(cell_f_neg_zero)
+maybe_slot(cell_f_pos_zero_b)
+maybe_slot(cell_ptr_a)
+maybe_slot(cell_ptr_b)
+
+aybe_slot(dst_err)
+maybe_slot(dst_ovf)
+maybe_slot(dst_unf)
+maybe_slot(dst_mix_add)
+maybe_slot(dst_chain)
+maybe_slot(dst_eq)
+maybe_slot(dst_mix_iadd)
+maybe_slot(dst_f_err)
+maybe_slot(dst_p_err)
+maybe_slot(dst_sub_ok)
+maybe_slot(dst_isub_ok)
+maybe_slot(dst_isub_ovf)
+maybe_slot(dst_isub_unf)
+maybe_slot(dst_f_zero_eq)
+maybe_slot(dst_f_zero_ne)
+maybe_slot(dst_ptr_eq)
+maybe_slot(dst_ptr_ne)
+maybe_slot(dst_rhs_err)
+maybe_slot(dst_mix_sub_a)
+maybe_slot(dst_mix_sub_b)
+maybe_slot(dst_mix_isub_a)
+maybe_slot(dst_mix_isub_b)
+maybe_slot(breed_a)
+maybe_slot(breed_b)
+maybe_slot(breed_x)
+maybe_slot(acc)
+
+// Each string literal in its own section "data" block (SSBB)
+section "data" { fmt_pass: bits8[] "PASS: all maybe tests\0"; }
+section "data" { fmt_fail: bits8[] "FAIL: check %llu\n\0"; }
+section "data" { fmt_summary: bits8[] "Ran %llu checks, all passed.\n\0"; }
+
+
+section "bss" { test_ok: bits64; }
+section "bss" { test_count: bits64; }
+section "bss" { dummy_target_a: bits64; }
+section "bss" { dummy_target_b: bits64; }
+
+#define check(n, cond) \
+    bits64[test_count] = bits64[test_count] + 1; \
+    if (!(cond)) { \
+        moutf(fmt_fail "ptr", (n)); \
+        bits64[test_ok] = 0; \
+    }
+
+export main;
+main() {
+    bits64 k_neg_one;
+    bits64 k_one;
+    bits64 k_zero;
+    bits64 k_f35_bits;
+    bits64 k_fneg0_bits;
+    k_neg_one = 0xffffffffffffffff;
+    k_one = 1;
+    k_zero = 0;
+    k_f35_bits = 0x400c000000000000;
+    k_fneg0_bits = 0x8000000000000000;
+
+    bits64[test_ok] = 1;
+    bits64[test_count] = 0;
+
+    // 1. NONE + U64 -> ERR_TYPE, tag M_NONE, val == 0
+    nuke_val(cell_none);
+    load_u64(cell_u_one, k_one);
+    safe_add_m(dst_err, cell_none, cell_u_one);
+    check(1, bits64[dst_err_flg] == ERR_TYPE && tag_is(dst_err, M_NONE) && raw_val(dst_err) == 0);
+
+    // 2. U64_MAX + 1 -> ERR_OVF, tag M_NONE, val == 0
+    load_u64(cell_u_max, U64_MAX);
+    safe_add_m(dst_ovf, cell_u_max, cell_u_one);
+    check(2, bits64[dst_ovf_flg] == ERR_OVF && tag_is(dst_ovf, M_NONE) && raw_val(dst_ovf) == 0);
+
+    // 3. same_breed(a, a, x) with M_I64 vs M_U64 (same bits) -> 0
+    load_i64(breed_a, k_one);
+    load_u64(breed_x, k_one);
+    same_breed(breed_a, breed_a, breed_x);
+    check(3, raw_val(breed_a) == 0 && tag_is(breed_a, M_U64));
+
+    // 4. dst == a in safe_add_m
+    load_u64(acc, 5);
+    safe_add_m(acc, acc, cell_u_one);
+    check(4, raw_val(acc) == 6 && tag_is(acc, M_U64) && bits64[acc_flg] == OK);
+
+    // 5. same_breed with two equal values of same tag -> 1
+    load_u64(breed_a, 42);
+    load_u64(breed_b, 42);
+    same_breed(dst_eq, breed_a, breed_b);
+    check(5, raw_val(dst_eq) == 1 && tag_is(dst_eq, M_U64));
+
+    // 6. same_breed with NONE and NONE -> 1
+    nuke_val(breed_a);
+    nuke_val(breed_b);
+    same_breed(dst_eq, breed_a, breed_b);
+    check(6, raw_val(dst_eq) == 1 && tag_is(dst_eq, M_U64));
+
+    // 7. same_breed with dst == b (aliasing on second operand)
+    load_i64(breed_a, 7);
+    load_u64(breed_b, 7);
+    same_breed(breed_b, breed_a, breed_b);
+    check(7, raw_val(breed_b) == 0 && tag_is(breed_b, M_U64));
+
+    // 8. safe_sub_m with 0 - 1 -> ERR_UNF, tag M_NONE, val == 0
+    load_u64(cell_u_zero, k_zero);
+    safe_sub_m(dst_unf, cell_u_zero, cell_u_one);
+    check(8, bits64[dst_unf_flg] == ERR_UNF && tag_is(dst_unf, M_NONE) && raw_val(dst_unf) == 0);
+
+    // 9. isafe_add_m at I64_MAX + 1 -> ERR_OVF, tag M_NONE, val == 0
+    load_i64(cell_i_max, I64_MAX);
+    load_i64(cell_i_one, k_one);
+    isafe_add_m(dst_ovf, cell_i_max, cell_i_one);
+    check(9, bits64[dst_ovf_flg] == ERR_OVF && tag_is(dst_ovf, M_NONE) && raw_val(dst_ovf) == 0);
+
+    // 10. isafe_add_m at I64_MIN + (-1) -> ERR_UNF, tag M_NONE, val == 0
+    load_i64(cell_i_min, I64_MIN);
+    load_i64(cell_i_neg_one, k_neg_one);
+    isafe_add_m(dst_unf, cell_i_min, cell_i_neg_one);
+    check(10, bits64[dst_unf_flg] == ERR_UNF && tag_is(dst_unf, M_NONE) && raw_val(dst_unf) == 0);
+
+    // 11. safe_add_m mixing M_I64 and M_U64 -> ERR_TYPE
+    safe_add_m(dst_mix_add, cell_i_one, cell_u_one);
+    check(11, bits64[dst_mix_add_flg] == ERR_TYPE && tag_is(dst_mix_add, M_NONE) && raw_val(dst_mix_add) == 0);
+
+    // 12. Failed cell reused as input -> ERR_TYPE
+    safe_add_m(dst_chain, dst_ovf, cell_u_one);
+    check(12, bits64[dst_chain_flg] == ERR_TYPE && tag_is(dst_chain, M_NONE) && raw_val(dst_chain) == 0);
+
+    // 13. isafe_add_m mixing M_I64 and M_U64 (dedicated dst_mix_iadd) -> ERR_TYPE
+    isafe_add_m(dst_mix_iadd, cell_i_one, cell_u_one);
+    check(13, bits64[dst_mix_iadd_flg] == ERR_TYPE && tag_is(dst_mix_iadd, M_NONE) && raw_val(dst_mix_iadd) == 0);
+
+    // 14. M_F64: bit-exact check for 3.5 + safe_add_m -> ERR_TYPE
+    load_f64_bits(cell_f_val, k_f35_bits);
+    safe_add_m(dst_f_err, cell_f_val, cell_u_one);
+    check(14, tag_is(cell_f_val, M_F64) && raw_val(cell_f_val) == k_f35_bits
+           && bits64[dst_f_err_flg] == ERR_TYPE && tag_is(dst_f_err, M_NONE) && raw_val(dst_f_err) == 0);
+
+    // 15. M_PTR: load_ptr + safe_add_m -> ERR_TYPE
+    load_ptr(cell_ptr_a, dummy_target_a);
+    safe_add_m(dst_p_err, cell_ptr_a, cell_u_one);
+    check(15, tag_is(cell_ptr_a, M_PTR) && bits64[dst_p_err_flg] == ERR_TYPE && tag_is(dst_p_err, M_NONE));
+
+    // 16. safe_sub_m normal values: 10 - 4 == 6
+    load_u64(cell_u_ten, 10);
+    load_u64(cell_u_four, 4);
+    safe_sub_m(dst_sub_ok, cell_u_ten, cell_u_four);
+    check(16, raw_val(dst_sub_ok) == 6 && tag_is(dst_sub_ok, M_U64) && bits64[dst_sub_ok_flg] == OK);
+
+    // 17. isafe_sub_m normal values: 10 - 3 == 7
+    load_i64(cell_i_ten, 10);
+    load_i64(cell_i_three, 3);
+    isafe_sub_m(dst_isub_ok, cell_i_ten, cell_i_three);
+    check(17, raw_ival(dst_isub_ok) == 7 && tag_is(dst_isub_ok, M_I64) && bits64[dst_isub_ok_flg] == OK);
+
+    // 18. isafe_sub_m boundaries: I64_MIN - 1 (ERR_UNF) and I64_MAX - (-1) (ERR_OVF)
+    isafe_sub_m(dst_isub_unf, cell_i_min, cell_i_one);
+    isafe_sub_m(dst_isub_ovf, cell_i_max, cell_i_neg_one);
+    check(18, bits64[dst_isub_unf_flg] == ERR_UNF && tag_is(dst_isub_unf, M_NONE) && raw_val(dst_isub_unf) == 0
+           && bits64[dst_isub_ovf_flg] == ERR_OVF && tag_is(dst_isub_ovf, M_NONE) && raw_val(dst_isub_ovf) == 0);
+
+    // 19. same_breed on M_F64: +0.0 vs +0.0 -> 1
+    load_f64_bits(cell_f_pos_zero, k_zero);
+    load_f64_bits(cell_f_pos_zero_b, k_zero);
+    same_breed(dst_f_zero_eq, cell_f_pos_zero, cell_f_pos_zero_b);
+    check(19, raw_val(dst_f_zero_eq) == 1 && tag_is(dst_f_zero_eq, M_U64));
+
+    // 20. same_breed on M_F64: +0.0 vs -0.0 -> 0 (bit-exact)
+    load_f64_bits(cell_f_neg_zero, k_fneg0_bits);
+    same_breed(dst_f_zero_ne, cell_f_pos_zero, cell_f_neg_zero);
+    check(20, raw_val(dst_f_zero_ne) == 0 && tag_is(dst_f_zero_ne, M_U64));
+
+    // 21. same_breed on M_PTR: same ptr -> 1, different ptr -> 0
+    load_ptr(cell_ptr_b, dummy_target_a);
+    same_breed(dst_ptr_eq, cell_ptr_a, cell_ptr_b);
+    load_ptr(cell_ptr_b, dummy_target_b);
+    same_breed(dst_ptr_ne, cell_ptr_a, cell_ptr_b);
+    check(21, raw_val(dst_ptr_eq) == 1 && raw_val(dst_ptr_ne) == 0);
+
+    // 22. Second operand wrong: safe_add_m(dst_rhs_err, cell_u_one, cell_i_one) -> ERR_TYPE
+    safe_add_m(dst_rhs_err, cell_u_one, cell_i_one);
+    check(22, bits64[dst_rhs_err_flg] == ERR_TYPE && tag_is(dst_rhs_err, M_NONE) && raw_val(dst_rhs_err) == 0);
+
+    // 23. Direct load_f64(c, 3.5) bit-exact check against IEEE-754 k_f35_bits
+    load_f64(cell_f_direct, 3.5);
+    check(23, tag_is(cell_f_direct, M_F64) && raw_val(cell_f_direct) == k_f35_bits && bits64[cell_f_direct_flg] == OK);
+
+    // 24. safe_sub_m mixed tags (both directions) -> ERR_TYPE
+    safe_sub_m(dst_mix_sub_a, cell_u_ten, cell_i_three);
+    safe_sub_m(dst_mix_sub_b, cell_i_ten, cell_u_four);
+    check(24, bits64[dst_mix_sub_a_flg] == ERR_TYPE && tag_is(dst_mix_sub_a, M_NONE) && raw_val(dst_mix_sub_a) == 0
+           && bits64[dst_mix_sub_b_flg] == ERR_TYPE && tag_is(dst_mix_sub_b, M_NONE) && raw_val(dst_mix_sub_b) == 0);
+
+    // 25. isafe_sub_m mixed tags (both directions) -> ERR_TYPE
+    isafe_sub_m(dst_mix_isub_a, cell_i_ten, cell_u_four);
+    isafe_sub_m(dst_mix_isub_b, cell_u_ten, cell_i_three);
+    check(25, bits64[dst_mix_isub_a_flg] == ERR_TYPE && tag_is(dst_mix_isub_a, M_NONE) && raw_val(dst_mix_isub_a) == 0
+           && bits64[dst_mix_isub_b_flg] == ERR_TYPE && tag_is(dst_mix_isub_b, M_NONE) && raw_val(dst_mix_isub_b) == 0);
+
+    if (bits64[test_ok] == 1) {
+        mout(fmt_pass "ptr");
+        moutf(fmt_summary "ptr", bits64[test_count]);
+        mexit(0);
+    }
+
+    mexit(1);
+}
