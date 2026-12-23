@@ -34,6 +34,14 @@
 #define void  
 #define ffi           foreign "C" 
 #define C_ W_
+// Its goal is that gmm 4.5 knows it's code C. He almost disconnects it so that it can write code inside it.
+/* like this 
+Clink(
+char *get_arg(char **argv, int index){return argv[index];}
+)
+  (arg1) = foreign "C" get_arg(argv, 1);
+*/  
+#define Clink(...) 
 
 #define mget_stdin()           foreign "C" fdopen(0, "r\0")
 #define mout(str)              foreign "C" puts(str)
