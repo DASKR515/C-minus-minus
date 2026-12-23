@@ -1,0 +1,11 @@
+#include "Cmm.h"
+#include "stdc--.h"
+Clink(
+void hi(void) { puts("hi"); }
+)
+export main;
+main() {
+  // or ffi   
+  foreign "C" hi();
+  mexit(0);
+}
