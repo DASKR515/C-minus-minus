@@ -4,10 +4,11 @@
 #
 # Run it from the folder that holds main.go, go.mod, libgmm/ and gmm.1:
 #
-#   ./build.sh          build everything into ./build
+#   ./build.sh [build]  build for this system only
+#   ./build.sh -all     build and package every platform
 #   ./build.sh clean    delete ./build
 #
-# Produces in ./build:
+# Produces in ./build with -all (build makes only the files for this system):
 #   gmm                                  executable for this machine
 #   gmm.exe                              Windows x86_64 executable
 #   gmm-<ver>-windows-amd64.zip          gmm.exe + man page + Readme (needs zip)
@@ -18,11 +19,12 @@
 #   package.nix default.nix flake.nix    NixOS / Nix (uses the tar.xz above)
 #   SHA256SUMS                           checksums of every file above
 #
-# Runtime dependencies (installed automatically by the packages):
-#   ghc, clang 15 (13-20 accepted), llvm 15 (13-20 accepted), gcc, binutils,
-#   libc headers, gmp, libffi and ncurses development files.
-#   GMM_MINIMAL_DEPS=1 makes ghc/clang/llvm only "recommended", for people who
-#   let gmm download its own GHC or use ghcup.
+# Dependencies of the packages:
+#   required:    gcc, binutils, libc headers, gmp, libffi, ncurses
+#   recommended: ghc, clang, llvm (gmm downloads GHC itself when it is missing;
+#                clang/llvm are only needed for -llvm). apk has no
+#                "recommends", so install them yourself on Alpine.
+#   GMM_STRICT_DEPS=1 makes ghc, clang and llvm required in every package.
 #
 # The .apk is signed (Alpine refuses unsigned packages). The first run creates an
 # RSA key pair in ./keys/ (keep gmm.rsa private, do NOT commit it; build/ is wiped
@@ -54,22 +56,34 @@ HOMEPAGE="https://github.com/DASKR515/C-minus-minus"
 MAINTAINER="DASKR"
 DESCRIPTION="GHC C-- Manager: build tool and compiler driver for C-- projects"
 
-# GHC 9.12 accepts LLVM 13-20 (llvmVersionRange in main.go); 15 is preferred.
-DEB_CLANG="clang-15 | clang-16 | clang-17 | clang-18 | clang-19 | clang-20 | clang-14 | clang-13"
-DEB_LLVM="llvm-15 | llvm-16 | llvm-17 | llvm-18 | llvm-19 | llvm-20 | llvm-14 | llvm-13"
+# GHC 9.12 accepts LLVM 13-20 (llvmVersionRange in main.go). The unversioned
+# names come first: only they put plain `clang` and `opt` on PATH.
+DEB_CLANG="clang | clang-15 | clang-16 | clang-17 | clang-18 | clang-19 | clang-20 | clang-14 | clang-13"
+DEB_LLVM="llvm | llvm-15 | llvm-16 | llvm-17 | llvm-18 | llvm-19 | llvm-20 | llvm-14 | llvm-13"
 
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
-if [ "${1:-}" = "clean" ]; then
-    rm -rf "$OUT"
-    echo "removed $OUT"
-    exit 0
-fi
-if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+usage() {
     # Print the leading comment block (everything up to the first non-comment line).
     awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
+}
+
+ALL=0
+CLEAN=0
+for arg in "$@"; do
+    case "$arg" in
+        build)          ;;
+        -all|--all|all) ALL=1 ;;
+        clean)          CLEAN=1 ;;
+        -h|--help)      usage; exit 0 ;;
+        *)              die "unknown argument '$arg' (see ./build.sh --help)" ;;
+    esac
+done
+if [ "$CLEAN" = 1 ]; then
+    rm -rf "$OUT"
+    echo "removed $OUT"
     exit 0
 fi
 
@@ -81,6 +95,59 @@ done
 [ -f go.mod ]    || die "go.mod not found (run 'go mod init' / 'go mod tidy' first)"
 [ -f "$MAN" ]    || die "$MAN not found (put the man page next to main.go)"
 [ -d libgmm ]    || die "libgmm/ not found (main.go embeds it)"
+
+# ------------------------------------------------------------------- plan ----
+HOST_OS="$(go env GOHOSTOS)"
+HOST_ARCH="$(go env GOHOSTARCH)"
+EXE=""
+if [ "$HOST_OS" = windows ]; then EXE=".exe"; fi
+
+# The package format of this distribution: deb, rpm, apk, nix or nothing.
+host_format() {
+    [ -r /etc/os-release ] || return 0
+    local id
+    for id in $(. /etc/os-release; echo "${ID:-} ${ID_LIKE:-}"); do
+        case "$id" in
+            debian|ubuntu)                 echo deb; return 0 ;;
+            fedora|rhel|centos|suse|opensuse*) echo rpm; return 0 ;;
+            alpine)                        echo apk; return 0 ;;
+            nixos)                         echo nix; return 0 ;;
+        esac
+    done
+}
+
+TAR_ARCHES=""   # Linux tar.xz archives
+PKG_ARCHES=""   # architectures of the deb/rpm/apk files
+FORMATS=""
+WINDOWS=0
+NIX=0
+if [ "$ALL" = 1 ]; then
+    TAR_ARCHES="$LINUX_ARCHES"
+    PKG_ARCHES="$LINUX_ARCHES"
+    FORMATS="deb rpm apk"
+    WINDOWS=1
+    NIX=1
+    log "target: every platform"
+else
+    log "target: this system ($HOST_OS/$HOST_ARCH)"
+    case "$HOST_OS" in
+        windows) WINDOWS=1 ;;
+        linux)
+            TAR_ARCHES="$HOST_ARCH"
+            format="$(host_format)"
+            if [ "$format" = nix ]; then
+                NIX=1
+            elif [ -n "$format" ]; then
+                case " $LINUX_ARCHES " in
+                    *" $HOST_ARCH "*) FORMATS="$format"; PKG_ARCHES="$HOST_ARCH" ;;
+                    *) warn "no $format package for $HOST_ARCH" ;;
+                esac
+            else
+                warn "unknown distribution: no native package, only the binary and tar.xz"
+            fi
+            ;;
+    esac
+fi
 
 VERSION="$(sed -n 's/^[[:space:]]*Version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$SRC" | head -n1)"
 [ -n "$VERSION" ] || die "could not read Version from $SRC"
@@ -114,13 +181,15 @@ build_bin() { # goos goarch output
         go build -trimpath -ldflags "-s -w" -o "$3" "$SRC"
 }
 
-log "building gmm for this machine"
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$OUT/$NAME" "$SRC"
+log "building $NAME$EXE ($HOST_OS/$HOST_ARCH)"
+build_bin "$HOST_OS" "$HOST_ARCH" "$OUT/$NAME$EXE"
 
-log "building gmm.exe (windows/amd64)"
-build_bin windows amd64 "$OUT/$NAME.exe"
+if [ "$WINDOWS" = 1 ] && [ "$ALL" = 1 ]; then
+    log "building gmm.exe (windows/amd64)"
+    build_bin windows amd64 "$OUT/$NAME.exe"
+fi
 
-for arch in $LINUX_ARCHES; do
+for arch in $TAR_ARCHES; do
     log "building linux/$arch"
     mkdir -p "$STAGE/linux-$arch"
     build_bin linux "$arch" "$STAGE/linux-$arch/$NAME"
@@ -139,7 +208,7 @@ install_docs() { # destination dir
 }
 
 # ---------------------------------------------------------------- tar.xz ----
-for arch in $LINUX_ARCHES; do
+for arch in $TAR_ARCHES; do
     dir="$NAME-$VERSION-linux-$arch"
     log "packing $dir.tar.xz"
     mkdir -p "$STAGE/$dir"
@@ -149,15 +218,19 @@ for arch in $LINUX_ARCHES; do
 done
 
 # ------------------------------------------------------------ windows zip ----
-if command -v zip >/dev/null 2>&1; then
-    dir="$NAME-$VERSION-windows-amd64"
-    log "packing $dir.zip"
-    mkdir -p "$STAGE/$dir"
-    install -m 0755 "$OUT/$NAME.exe" "$STAGE/$dir/$NAME.exe"
-    install_docs "$STAGE/$dir"
-    ( cd "$STAGE" && zip -qr -X "$OLDPWD/$OUT/$dir.zip" "$dir" )
-else
-    warn "zip not found: skipping the Windows zip (gmm.exe is still in $OUT/)"
+if [ "$WINDOWS" = 1 ]; then
+    if command -v zip >/dev/null 2>&1; then
+        warch=amd64
+        if [ "$ALL" = 0 ]; then warch="$HOST_ARCH"; fi
+        dir="$NAME-$VERSION-windows-$warch"
+        log "packing $dir.zip"
+        mkdir -p "$STAGE/$dir"
+        install -m 0755 "$OUT/$NAME.exe" "$STAGE/$dir/$NAME.exe"
+        install_docs "$STAGE/$dir"
+        ( cd "$STAGE" && zip -qr -X "$OLDPWD/$OUT/$dir.zip" "$dir" )
+    else
+        warn "zip not found: skipping the Windows zip (gmm.exe is still in $OUT/)"
+    fi
 fi
 
 # ------------------------------------------------------------------- nix ----
@@ -268,8 +341,10 @@ EOF
     fi
 }
 
-log "writing Nix files"
-make_nix
+if [ "$NIX" = 1 ]; then
+    log "writing Nix files"
+    make_nix
+fi
 
 # ------------------------------------------------------------ deb/rpm/apk ----
 find_nfpm() {
@@ -330,8 +405,8 @@ DEB_BASE='"gcc", "libc6-dev", "binutils", "libgmp-dev", "libffi-dev", "libncurse
 DEB_TOOLS="\"ghc\", \"$DEB_CLANG\", \"$DEB_LLVM\""
 RPM_BASE='"gcc", "glibc-devel", "binutils", "gmp-devel", "libffi-devel", "ncurses-devel"'
 RPM_TOOLS='"ghc", "clang", "llvm"'
-APK_BASE='"gcc", "musl-dev", "binutils", "gmp", "gmp-dev", "libffi", "libffi-dev", "ncurses-libs", "ncurses-dev"'
-APK_TOOLS='"ghc", "clang15", "llvm15"'
+APK_BASE='"gcc", "musl-dev", "binutils", "gmp-dev", "libffi-dev", "ncurses-dev"'
+APK_TOOLS='"ghc", "clang", "llvm"'
 
 overrides_yaml() {
     local fmt base tools
@@ -342,11 +417,13 @@ overrides_yaml() {
             apk) base=$APK_BASE; tools=$APK_TOOLS ;;
         esac
         echo "  $fmt:"
-        if [ "${GMM_MINIMAL_DEPS:-0}" = 1 ]; then
-            echo "    depends: [$base]"
-            echo "    recommends: [$tools]"
-        else
+        if [ "${GMM_STRICT_DEPS:-0}" = 1 ]; then
             echo "    depends: [$base, $tools]"
+        else
+            echo "    depends: [$base]"
+            if [ "$fmt" != apk ]; then
+                echo "    recommends: [$tools]"
+            fi
         fi
     done
 }
@@ -390,33 +467,35 @@ EOF
 }
 
 SKIPPED=""
-if find_nfpm; then
-    setup_apk_key
-    for arch in $LINUX_ARCHES; do
-        for fmt in deb rpm apk; do
-            log "packing $fmt ($arch)"
-            make_pkg "$arch" "$fmt"
+if [ -n "$FORMATS" ]; then
+    if find_nfpm; then
+        case " $FORMATS " in *" apk "*) setup_apk_key ;; esac
+        for arch in $PKG_ARCHES; do
+            for fmt in $FORMATS; do
+                log "packing $fmt ($arch)"
+                make_pkg "$arch" "$fmt"
+            done
         done
-    done
-    if command -v dpkg-deb >/dev/null 2>&1; then
-        for deb in "$OUT"/*.deb; do
-            [ -e "$deb" ] || continue
-            dpkg-deb -c "$deb" | grep -q "usr/share/man/man1/$MAN.gz" \
-                || warn "man page missing in $deb"
-        done
+        if command -v dpkg-deb >/dev/null 2>&1; then
+            for deb in "$OUT"/*.deb; do
+                [ -e "$deb" ] || continue
+                dpkg-deb -c "$deb" | grep "usr/share/man/man1/$MAN.gz" >/dev/null \
+                    || warn "man page missing in $deb"
+            done
+        fi
+    else
+        SKIPPED="$FORMATS"
+        warn "nfpm is not available and could not be installed: skipping $FORMATS"
+        warn "install it from https://nfpm.goreleaser.com and run build.sh again"
     fi
-else
-    SKIPPED="deb rpm apk"
-    warn "nfpm is not available and could not be installed: skipping deb, rpm and apk"
-    warn "install it from https://nfpm.goreleaser.com and run ./build.sh again"
 fi
 
 # -------------------------------------------------------------- checksums ----
 log "writing SHA256SUMS"
 (
     cd "$OUT"
-    # shellcheck disable=SC2035
-    sha256 $(ls -1 | grep -v '^SHA256SUMS$' | grep -v '^\.stage$') > SHA256SUMS
+    # The glob skips .stage, and SHA256SUMS does not exist yet.
+    sha256 * > SHA256SUMS
 )
 
 # ---------------------------------------------------------------- summary ----
@@ -425,16 +504,21 @@ log "done: $OUT/"
 ls -lh "$OUT" | sed '1d'
 echo
 echo "install examples:"
-echo "  sudo dpkg -i $OUT/${NAME}_${VERSION}_amd64.deb      # or: sudo apt install ./$OUT/${NAME}_${VERSION}_amd64.deb"
-echo "  sudo rpm -i $OUT/${NAME}-${VERSION}-1.x86_64.rpm    # or: sudo dnf install ./$OUT/..."
-if [ "$APK_SIGNED" = 1 ]; then
-    echo "  sudo cp $OUT/$APK_KEY_NAME.rsa.pub /etc/apk/keys/   # once"
-    echo "  sudo apk add $OUT/${NAME}_${VERSION}_x86_64.apk"
-else
-    echo "  sudo apk add --allow-untrusted $OUT/${NAME}_${VERSION}_x86_64.apk"
-fi
-echo "  nix-env -if $OUT/default.nix                        # NixOS / Nix"
-echo "  tar -xJf $OUT/${NAME}-${VERSION}-linux-amd64.tar.xz   # then copy gmm to /usr/bin, gmm.1 to /usr/share/man/man1"
+for f in "$OUT"/*; do
+    case "$f" in
+        *.deb) echo "  sudo apt install ./$f" ;;
+        *.rpm) echo "  sudo dnf install ./$f" ;;
+        *.apk)
+            if [ "$APK_SIGNED" = 1 ]; then
+                echo "  sudo apk add ./$f    # first: sudo cp $OUT/$APK_KEY_NAME.rsa.pub /etc/apk/keys/"
+            else
+                echo "  sudo apk add --allow-untrusted ./$f"
+            fi
+            ;;
+        *.tar.xz) echo "  tar -xJf $f    # then copy gmm to /usr/bin, gmm.1 to /usr/share/man/man1" ;;
+        */default.nix) echo "  nix-env -if $f" ;;
+    esac
+done
 if [ -n "$SKIPPED" ]; then
     warn "incomplete build: $SKIPPED were skipped"
     exit 1
