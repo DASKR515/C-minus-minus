@@ -459,7 +459,6 @@ void mprint_int(int val) {
     printf("%d\n", val);
 }
 
-#endif
 )
 #pragma once
 #include "Cmm.h"
