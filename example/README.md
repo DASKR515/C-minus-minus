@@ -25,12 +25,128 @@ cc app.o -o app -lm -lc
 
 ---
 
+## Contents
+
+- [Five Rules to Know First](#five-rules-to-know-first)
+- [⭐ Clink: Write C Inside Cmm](#-clink-write-c-inside-cmm)
+- [Part 1: The Language (sections 1–21)](#1-simple-text-printing)
+- [Part 2: Libraries](#part-2-libraries)
+- [Full syntax reference (`syntax.md`)](syntax.md)
+
+## Five Rules to Know First
+
+| # | Rule | Right | Wrong |
+| --- | --- | --- | --- |
+| 1 | A float literal needs a decimal point | `%fadd(4.0, 7.0)` | `%fadd(4, 7.0)` |
+| 2 | Float math uses `%f...` primitives | `t = %fadd(a, b);` | `t = a + b;` |
+| 3 | Results of calls go in parentheses | `(t) = ffi hi();` | `t = ffi hi();` |
+| 4 | One data label per `section` | two `section` blocks | two labels in one block |
+| 5 | Hex literals work directly | `k = 0xffffffffffffffff;` | |
+
+---
+
+## ⭐ Clink: Write C Inside Cmm
+
+> **One file. Two languages. One command.** Put C code inside `Clink( ... )` and `gmm` compiles and links it for you: no separate `.c` file, no `cfiles`, no extra flags.
+
+```text
+main.cmm ──┬── Cmm code ─────────────── GHC ──► main.o ──────────┐
+           │                                                     ├──► app
+           └── Clink( C code ) ──► main_clink.c ── CC ──► .o ────┘
+```
+
+### Your first Clink
+
+```c
+#include "Cmm.h"
+#include "stdc--.h"
+
+Clink(
+void hi(void) { puts("hi from C"); }
+)
+
+import "C" hi;
+export main;
+
+main() {
+    foreign "C" hi();
+    mexit(0);
+}
+```
+
+```bash
+gmm -o app main.cmm && ./app
+# hi from C
+```
+
+### Getting a value back
+
+```c
+#include "Cmm.h"
+#include "stdc--.h"
+
+Clink(
+int add(int a, int b) { return a + b; }
+)
+
+import "C" add;
+export main;
+
+main() {
+    CInt r;
+    (r) = foreign "C" add(2, 3);
+    moutf("2 + 3 = %d\n", r);
+    mexit(0);
+}
+```
+
+### Sharing C code through a header
+
+`Clink` also works inside `.h` and `.hmm` files that you include:
+
+```c
+// tools.h
+Clink(
+int twice(int x) { return x * 2; }
+)
+```
+
+```c
+// main.cmm
+#include "tools.h"
+```
+
+### Clink rules
+
+| Topic | Behaviour |
+| --- | --- |
+| Searched files | The input file and the `.h` / `.hmm` files it includes. `Cmm.h` is never searched. |
+| Ready headers | `stdio.h`, `stdlib.h`, `stdint.h`, `string.h`. Add any other `#include` inside the block. |
+| Generated C file | `<name>_clink.c`, deleted after the build. Keep it with `gmm -keep-c`. |
+| `#define` lines | `Clink` on a preprocessor line is ignored. |
+| `#ifdef` | Not evaluated: a block inside a disabled condition is still compiled. |
+
+> `Clink` is a feature of `gmm` 4.5. It does not work with the manual `ghc` + `cc` commands.
 
 ---
 
 ## 1. Simple Text Printing
 
 The simplest possible program. `moutf` is a shortcut from `stdc--.h` for `printf` from the C standard library — supporting the same format specifiers (`%d`, `%f`, `%s`...). Every Cmm program starts from a `main()` function and must end with `mexit(0)` rather than `return (0)` — using `return` at the end of `main()` may crash the program after successful execution due to GHC's internal RTS return mechanisms not present in standalone Cmm programs.
+
+```c
+#include "Cmm.h"
+#include "stdc--.h"
+
+section "data" { msg: bits8[] "Hello!\0"; }
+
+export main;
+
+main() {
+    mout(msg "ptr");
+    mexit(0);
+}
+```
 
 ## 2. Data Types and Variables
 
@@ -59,22 +175,39 @@ Unlike languages like C, Cmm has no generic `int` type. Every type is explicitly
 
 Variable types must be declared first, followed by value assignment on a separate line — combined declaration and initialization is not supported.
 
+### Hexadecimal literals
+
+Hex values are written directly, no decimal conversion needed:
+
+```c
+bits64 k;
+k = 0xffffffffffffffff;   // all 64 bits set
+```
+
 ## 3. Integer Arithmetic Operations
 
 Addition, subtraction, multiplication, division, and modulo work directly and safely on integer types (`bits8`...`bits64`) using standard operator symbols (`+ - * / %`).
 
 ## 4. Floating-Point Arithmetic Operations
 
-⚠️ **Important Warning**: Using traditional symbols `+ - * /` directly on `float64` is unsafe — GHC's Native Code Generator (NCG) backend can emit invalid instructions mixing integer and floating-point registers, leading to incorrect results or crashes. This is a documented GHC compiler issue, not user code error.
+⚠️ **The symbols `+ - * /` are integer operations in Cmm.** Using them on `float64` values gives wrong results or a compiler crash. Use the `%name(...)` primitives:
 
-The safe solution is using explicit built-in primitives in `%name(...)` format:
-
-| Standard Symbol | Safe Primitive Alternative |
+| Math | Cmm |
 | --- | --- |
 | `a + b` | `%fadd(a, b)` |
 | `a - b` | `%fsub(a, b)` |
 | `a * b` | `%fmul(a, b)` |
 | `a / b` | `%fquot(a, b)` |
+
+⚠️ **Every float literal needs a decimal point.** To add 4 and 7.0, write the 4 as `4.0`:
+
+```c
+float64 t;
+t = %fadd(4.0, 7.0);   // correct: 11.0
+t = %fadd(4, 7.0);     // wrong: 4 is an integer
+```
+
+A primitive is an expression, so assign it directly, with no parentheses around the result.
 
 ## 5. Comparison Operations
 
@@ -85,7 +218,7 @@ Standard comparison operators: `<`, `>`, `<=`, `>=`, `==`, `!=`. These are used 
 | Symbol | Operation |
 | --- | --- |
 | `&` | AND |
-| `|` | OR |
+| `\|` | OR |
 | `^` | XOR |
 | `~` | NOT |
 | `<<` | Shift Left |
@@ -97,8 +230,8 @@ Cmm does not perform implicit type conversions — every conversion must be expl
 
 | Primitive | Description |
 | --- | --- |
-| `%zx8/16/32/64(x)` | Zero-extend |
-| `%sx8/16/32/64(x)` | Sign-extend |
+| `%zx16/32/64(x)` | Zero-extend |
+| `%sx16/32/64(x)` | Sign-extend |
 | `%lobits8/16/32/64(x)` | Truncate to lower bit width |
 | `%i2f32/64(x)` | Convert integer to float |
 | `%f2i8/16/32/64(x)` | Convert float to integer |
@@ -128,6 +261,18 @@ Cmm can store function entry addresses as regular scalar values in memory or reg
 
 `foreign "C"` is the primitive mechanism to invoke any external function — whether standard C libraries (`libc`) or foreign modules exporting C-compatible ABIs (such as C++ or Rust).
 
+### Call syntax
+
+The result of a **call** goes inside parentheses. `ffi` is the short form of `foreign "C"` from `stdc--.h`.
+
+| Kind | With a result | Without a result |
+| --- | --- | --- |
+| C function | `(t) = ffi hi();` | `ffi hi();` |
+| Compiler primitive call | `(r) = prim %sqrt64f(x);` | `prim %memcpy(dst, src, n, 1);` |
+| Expression primitive | `t = %fadd(a, b);` | |
+
+`%memcpy` returns nothing, and its last argument is the alignment (a constant).
+
 ## 14. Forward Declaration of External Functions
 
 `import "C" function_name;` is an optional forward declaration (similar to `extern` in C) placed prior to invoking foreign calls.
@@ -136,6 +281,21 @@ Cmm can store function entry addresses as regular scalar values in memory or reg
 
 * `section "data" { ... }`: Initialized static data structures (e.g., string literals).
 * `section "bss" { ... }`: Uninitialized static memory buffers used for global mutable state, accessible across functions via their memory addresses.
+
+⚠️ **Each label gets its own `section`.** A section is not a block that groups several variables.
+
+```c
+// correct
+section "data" { hello: bits8[] "Hello\0"; }
+section "data" { bye:   bits8[] "Bye\0"; }
+section "bss"  { buffer: bits8[64]; }
+
+// wrong
+section "data" {
+    hello: bits8[] "Hello\0";
+    bye:   bits8[] "Bye\0";
+}
+```
 
 ## 16. Advanced Built-in Math Primitives
 
@@ -180,386 +340,86 @@ An alternative, highly stable design pattern for floating-point calculations: co
 
 ---
 
-# Part 2: Cmm Math API Documentation (`cmmath.h`)
+# Part 2: Libraries
 
-## Overview
+The full function lists live in the **[project wiki](https://github.com/DASKR515/C-minus-minus/wiki)**. This is only an overview.
 
-`cmmath.h` provides a comprehensive, unified mathematical toolkit designed specifically for C-- programs running via Foreign Function Interface (FFI). All API procedures operate on double-precision floating-point numbers (`double`/`float64`) and employ the standard `m` prefix convention. This abstraction layer enables robust mathematical processing while avoiding known native compiler limitations associated with direct Cmm floating-point operations.
+| Library | What it is |
+| --- | --- |
+| `stdc--.h` | The standard library layer: short macros over C's `stdio`, `stdlib`, `string`, `time`, `ctype` and `threads` (`moutf`, `mnew`, `mstrlen`...). |
+| `cmmath.h` | Floating-point math through C: results are written to a pointer (`madd`, `msqrt`, `msin`...). [Examples](https://github.com/DASKR515/C-minus-minus/tree/main/example-cmmath/example) |
+| `type.hmm` | Type aliases and numbers that remember their errors. |
+| `maybe.hmm` | Values that may be empty, built on `type.hmm`. |
 
----
-[example](https://github.com/DASKR515/C-minus-minus/tree/main/example-cmmath/example)
+## `type.hmm`: safe numbers (v0.1.0a, experimental)
 
-## Basic Arithmetic Operations
+A **cell** is a value (`x_val`) plus an error flag (`x_flg`). Arithmetic records overflow in the flag instead of silently wrapping.
 
-### `madd`
+```c
+#include "stdc--.h"
+#include "type.hmm"
 
-* **Description:** Performs double-precision floating-point addition ($result = a + b$).
-* **Parameters:**
-* `result`: Pointer to memory destination where the sum is written.
-* `a`: First operand (augend).
-* `b`: Second operand (addend).
+num_arena()        // required once: scratch space
+cell64(r)          // creates r_val and r_flg
 
+export main;
 
-* **Behavior:** Adheres to IEEE 754 standard addition semantics, correctly handling standard floating-point infinities and NaN conditions.
-
-### `msub`
-
-* **Description:** Performs double-precision floating-point subtraction ($result = a - b$).
-* **Parameters:**
-* `result`: Pointer to memory destination where the difference is written.
-* `a`: Minuend operand.
-* `b`: Subtrahend operand.
-
-
-
-### `mmul`
-
-* **Description:** Performs double-precision floating-point multiplication ($result = a \times b$).
-* **Parameters:**
-* `result`: Pointer to memory destination where the product is written.
-* `a`: Multiplicand operand.
-* `b`: Multiplier operand.
-
-
-
-### `mfdiv`
-
-* **Description:** Performs double-precision floating-point division ($result = a / b$).
-* **Parameters:**
-* `result`: Pointer to memory destination where the quotient is written.
-* `a`: Dividend operand.
-* `b`: Divisor operand.
-
-
-* **Behavior:** Division by zero returns signed infinity ($\pm\infty$). Zero divided by zero evaluates to NaN.
-
----
-
-## Trigonometric Functions
-
-### `msin`
-
-* **Description:** Computes the trigonometric sine of an angle given in radians ($result = \sin(a)$).
-* **Parameters:** `result` (destination pointer), `a` (angle in radians).
-* **Output Range:** $[-1.0, 1.0]$.
-
-### `mcos`
-
-* **Description:** Computes the trigonometric cosine of an angle given in radians ($result = \cos(a)$).
-* **Parameters:** `result` (destination pointer), `a` (angle in radians).
-* **Output Range:** $[-1.0, 1.0]$.
-
-### `mtan`
-
-* **Description:** Computes the trigonometric tangent of an angle given in radians ($result = \tan(a)$).
-* **Parameters:** `result` (destination pointer), `a` (angle in radians).
-* **Notes:** Asymptotic spikes occur near odd multiples of $\pi/2$.
-
-### `masin`
-
-* **Description:** Computes the principal inverse sine (arcsine) in radians ($result = \arcsin(a)$).
-* **Parameters:** `result` (destination pointer), `a` (input value).
-* **Domain:** $[-1.0, 1.0]$. Values outside this domain yield NaN. Range: $[-\pi/2, \pi/2]$.
-
-### `macos`
-
-* **Description:** Computes the principal inverse cosine (arccosine) in radians ($result = \arccos(a)$).
-* **Parameters:** `result` (destination pointer), `a` (input value).
-* **Domain:** $[-1.0, 1.0]$. Values outside this domain yield NaN. Range: $[0, \pi]$.
-
-### `matan`
-
-* **Description:** Computes the principal inverse tangent (arctangent) in radians ($result = \arctan(a)$).
-* **Parameters:** `result` (destination pointer), `a` (input value).
-* **Output Range:** $[-\pi/2, \pi/2]$.
-
-### `matan2`
-
-* **Description:** Computes the two-argument inverse tangent of $a/b$, using sign information to determine the correct quadrant ($result = \arctan2(a, b)$).
-* **Parameters:** `result` (destination pointer), `a` (y-coordinate), `b` (x-coordinate).
-* **Output Range:** $[-\pi, \pi]$.
-
----
-
-## Hyperbolic Functions
-
-### `msinh`
-
-* **Description:** Computes the hyperbolic sine ($result = \sinh(a) = \frac{e^a - e^{-a}}{2}$).
-* **Parameters:** `result` (destination pointer), `a` (input value).
-
-### `mcosh`
-
-* **Description:** Computes the hyperbolic cosine ($result = \cosh(a) = \frac{e^a + e^{-a}}{2}$).
-* **Parameters:** `result` (destination pointer), `a` (input value). Output value is always $\ge 1.0$.
-
-### `mtanh`
-
-* **Description:** Computes the hyperbolic tangent ($result = \tanh(a) = \frac{\sinh(a)}{\cosh(a)}$).
-* **Parameters:** `result` (destination pointer), `a` (input value). Output Range: $[-1.0, 1.0]$.
-
-### `masinh`
-
-* **Description:** Computes the inverse hyperbolic sine ($result = \text{asinh}(a) = \ln(a + \sqrt{a^2 + 1})$).
-* **Parameters:** `result` (destination pointer), `a` (input value defined over all real numbers).
-
-### `macosh`
-
-* **Description:** Computes the inverse hyperbolic cosine ($result = \text{acosh}(a) = \ln(a + \sqrt{a^2 - 1})$).
-* **Parameters:** `result` (destination pointer), `a` (input value $\ge 1.0$). Values $< 1.0$ yield NaN.
-
-### `matanh`
-
-* **Description:** Computes the inverse hyperbolic tangent ($result = \text{atanh}(a) = \frac{1}{2} \ln\left(\frac{1 + a}{1 - a}\right)$).
-* **Parameters:** `result` (destination pointer), `a` (input value in open interval $(-1.0, 1.0)$).
-
----
-
-## Exponential & Logarithmic Functions
-
-| Function | Mathematical Definition | Domain / Notes |
-| --- | --- | --- |
-| `mexp` | $e^a$ | Base-$e$ exponential. Can overflow to $\infty$. |
-| `mexp2` | $2^a$ | Base-$2$ exponential. |
-| `mexpm1` | $e^a - 1$ | High-precision exponential minus one for small $a \approx 0$. |
-| `mlog` | $\ln(a)$ | Natural logarithm ($a > 0$). |
-| `mlog10` | $\log_{10}(a)$ | Base-$10$ logarithm ($a > 0$). |
-| `mlog2` | $\log_2(a)$ | Base-$2$ logarithm ($a > 0$). |
-| `mlog1p` | $\ln(1 + a)$ | High-precision natural logarithm of $1+a$ for $a > -1$. |
-| `mlogb` | $\text{exponent}(a)$ | Extracts floating-point unbiased exponent as float. |
-| `milogb` | $\text{exponent}(a)$ | Extracts floating-point unbiased exponent as integer. |
-
----
-
-## Power & Root Functions
-
-* **`mpow(result, a, b)`**: Computes $a^b$. Negative base with fractional exponent returns NaN.
-* **`msqrt(result, a)`**: Computes square root $\sqrt{a}$ for $a \ge 0$.
-* **`mcbrt(result, a)`**: Computes cube root $\sqrt[3]{a}$ for all real numbers.
-* **`mhypot(result, a, b)`**: Computes hypotenuse $\sqrt{a^2 + b^2}$ with underflow/overflow protection.
-
----
-
-## Special Mathematical Functions
-
-* **`mtgamma(result, a)`**: Computes the Gamma function $\Gamma(a)$. Has poles at non-positive integers.
-* **`mlgamma(result, a)`**: Computes natural logarithm of absolute Gamma function $\ln\|\Gamma(a)\|$.
-* **`merf(result, a)`**: Computes standard Error function $\text{erf}(a) \in [-1.0, 1.0]$.
-* **`merfc(result, a)`**: Computes Complementary Error function $\text{erfc}(a) = 1 - \text{erf}(a) \in [0.0, 2.0]$.
-
----
-
-## Absolute, Sign & Remainder Utilities
-
-* **`mfabs(result, a)`**: Absolute value $\|a\|$.
-* **`mcopysign(result, a, b)`**: Returns value with magnitude of $a$ and sign of $b$.
-* **`mfmod(result, a, b)`**: Floating-point remainder $a - \text{trunc}(a/b) \times b$.
-* **`mremainder(result, a, b)`**: IEEE 754 remainder $a - \text{round}(a/b) \times b$.
-* **`mremquo(result, quo, a, b)`**: Computes remainder and populates integer quotient `quo`.
-* **`mfmax(result, a, b)` / `mfmin(result, a, b)**`: Returns maximum or minimum value (handles NaN gracefully).
-* **`mfdim(result, a, b)`**: Positive difference $\max(a - b, 0)$.
-
----
-
-## Floating-Point Decomposition & Scaling
-
-* **`mfrexp(result, exp, a)`**: Decomposes float into normalized fraction $[0.5, 1.0)$ and integer exponent.
-* **`mmodf(frac, integer, a)`**: Splits float into integral and fractional components.
-* **`mldexp(result, a, n)`** / **`mscalbn(result, a, n)`**: Computes $a \times 2^n$ using integer exponent $n$.
-* **`mscalbln(result, a, n)`**: Computes $a \times 2^n$ using long integer exponent $n$.
-* **`mnextafter(result, a, b)`**: Returns next representable floating-point value from $a$ in direction of $b$.
-
----
-
-# Part 3: C-- Standard Library API Reference (`stdc--.h`)
-
-This API reference documents the full collection of standard C library wrappers available in `stdc--.h` for the C-- (Cmm) programming language.
-
-## 1. `<stdio.h>` — Input, Output & File Stream Management
-
-### Standard Formatting and Output
-
-| Standard C Routine | Custom C-- Macro | Functional Description |
-| --- | --- | --- |
-| `fdopen(0, "r\0")` | `mget_stdin()` | Opens stdin file stream pointer for low-level reading. |
-| `puts(str)` | `mout(str)` | Writes string to `stdout` with appended newline. |
-| `printf(...)` | `moutf(...)` | Formatted string output to standard output (`stdout`). |
-| `putchar(c)` | `moutc(c)` | Writes single character to `stdout`. |
-| `fputs(str, stream)` | `fmout(stream, str)` | Writes raw string buffer to designated output stream. |
-| `fputc(c, stream)` | `fmoutc(c, stream)` | Writes single character to designated stream. |
-| `fprintf(stream, ...)` | `fmoutf(stream, ...)` | Formatted output to specified file stream. |
-| `sprintf(buf, ...)` | `smoutf(buf, ...)` | Formats string into memory buffer. |
-| `snprintf(buf, n, ...)` | `snmoutf(buf, n, ...)` | Bounded formatted string output to buffer (overflow safe). |
-| `vprintf(fmt, args)` | `vmoutf(fmt, args)` | Formatted output to `stdout` via `va_list` argument. |
-| `vfprintf(stream, fmt, args)` | `vfmoutf(stream, fmt, args)` | Formatted output to file stream via `va_list`. |
-| `vsprintf(buf, fmt, args)` | `vsmoutf(buf, fmt, args)` | Formatted output to memory buffer via `va_list`. |
-| `vsnprintf(buf, n, fmt, args)` | `vsnmoutf(buf, n, fmt, args)` | Bounded formatted output to memory buffer via `va_list`. |
-
-### Standard Parsing and Input
-
-| Standard C Routine | Custom C-- Macro | Functional Description |
-| --- | --- | --- |
-| `scanf(...)` | `min(...)` | Reads and parses formatted input from `stdin`. |
-| `getchar()` | `minc()` | Fetches next character from `stdin`. |
-| `fgetc(stream)` | `fminc(stream)` | Fetches next character from targeted file stream. |
-| `fgets(buf, n, stream)` | `fmin(buf, n, stream)` | Reads line or up to $n-1$ bytes into memory buffer. |
-| `fscanf(stream, ...)` | `fminf(stream, ...)` | Parses formatted data directly from stream. |
-| `sscanf(buf, ...)` | `sminf(buf, ...)` | Parses formatted data directly from string buffer. |
-| `vscanf(fmt, args)` | `vminf(fmt, args)` | Variadic formatted input parsing from `stdin`. |
-| `vfscanf(stream, fmt, args)` | `vfminf(stream, fmt, args)` | Variadic formatted input parsing from file stream. |
-| `vsscanf(buf, fmt, args)` | `vsminf(buf, fmt, args)` | Variadic formatted input parsing from string buffer. |
-| `ungetc(c, stream)` | `mungetc(c, stream)` | Pushes character back into stream input buffer. |
-
-### File System I/O Operations
-
-| Standard C Routine | Custom C-- Macro | Functional Description |
-| --- | --- | --- |
-| `fopen(path, mode)` | `mopen(path, mode)` | Opens file at specified path with access mode. |
-| `freopen(path, mode, stream)` | `mreopen(path, mode, stream)` | Reassigns existing stream to new file/mode. |
-| `fclose(stream)` | `mclose(stream)` | Closes file stream and flushes associated buffers. |
-| `fflush(stream)` | `mflush(stream)` | Flushes unwritten buffered data to underlying storage. |
-| `remove(path)` | `mremove(path)` | Deletes specified system file. |
-| `rename(old, new_)` | `mrename(old, new_)` | Renames or moves system file target. |
-| `tmpfile()` | `mtmpfile()` | Creates temporary binary file automatically removed on close. |
-| `tmpnam(buf)` | `mtmpname(buf)` | Generates unique temporary filename string. |
-| `fread(ptr, size, cnt, stream)` | `mread(ptr, size, cnt, stream)` | Reads raw binary blocks into memory buffer. |
-| `fwrite(ptr, size, cnt, stream)` | `mwrite(ptr, size, cnt, stream)` | Writes raw binary blocks to output stream. |
-
-### Positioning and Error Handling
-
-| Standard C Routine | Custom C-- Macro | Functional Description |
-| --- | --- | --- |
-| `fseek(stream, off, whence)` | `mseek(stream, off, whence)` | Repositions stream offset indicator. |
-| `ftell(stream)` | `mtell(stream)` | Obtains current byte position within file stream. |
-| `rewind(stream)` | `mrewind(stream)` | Resets file offset indicator back to start of file. |
-| `fgetpos(stream, pos)` | `mgetpos(stream, pos)` | Captures current file position into `fpos_t` structure. |
-| `fsetpos(stream, pos)` | `msetpos(stream, pos)` | Restores file position from saved `fpos_t` object. |
-| `feof(stream)` | `meof(stream)` | Evaluates End-of-File indicator status for stream. |
-| `ferror(stream)` | `merror(stream)` | Evaluates error indicator status for stream. |
-| `clearerr(stream)` | `mclearerr(stream)` | Clears both error and EOF status indicators for stream. |
-| `perror(str)` | `mperror(str)` | Outputs descriptive error text for current system `errno`. |
-| `setbuf(stream, buf)` | `msetbuf(stream, buf)` | Assigns external stream buffer or disables buffering. |
-| `setvbuf(stream, buf, mode, size)` | `msetvbuf(stream, buf, mode, size)` | Configures stream buffering mode and capacity. |
-
----
-
-## 2. `<stdlib.h>` — Dynamic Memory, Process Control & Utilities
-
-### Memory Allocation
-
-| Standard C Routine | Custom C-- Macro | Functional Description |
-| --- | --- | --- |
-| `malloc(size)` | `mnew(size)` | Allocates uninitialized memory block of designated byte size. |
-| `calloc(cnt, size)` | `mnewz(cnt, size)` | Allocates zero-initialized memory block for array elements. |
-| `realloc(ptr, size)` | `mresize(ptr, size)` | Resizes memory allocation block preserving existing data. |
-| `free(ptr)` | `mfree(ptr)` | Releases memory block back to host operating system. |
-
-### Process Management
-
-| Standard C Routine | Custom C-- Macro | Functional Description |
-| --- | --- | --- |
-| `exit(code)` | `mexit(code)` | Terminates calling process normally with cleanup handlers. |
-| `abort()` | `mab_ort()` | Terminates process abnormally via `SIGABRT` signal. |
-| `quick_exit(code)` | `mquick_exit(code)` | Terminates process immediately bypassing `atexit` routines. |
-| `atexit(func)` | `matexit(func)` | Registers function callback to run upon normal process exit. |
-| `at_quick_exit(func)` | `mat_quick_exit(func)` | Registers callback function for `quick_exit` events. |
-
-### Conversions & Numeric Parsing
-
-| Standard C Routine | Custom C-- Macro | Functional Description |
-| --- | --- | --- |
-| `atoi(str)` | `mtoi(str)` | Converts ASCII string to 32-bit integer. |
-| `atol(str)` | `mtol(str)` | Converts ASCII string to `long` integer. |
-| `atoll(str)` | `mtoll(str)` | Converts ASCII string to `long long` integer. |
-| `atof(str)` | `mtof(str)` | Converts ASCII string to double-precision float. |
-| `strtol(str, end, base)` | `mstrtol(str, end, base)` | Parses string to `long` with radix and error reporting. |
-| `strtoul(str, end, base)` | `mstrtoul(str, end, base)` | Parses string to `unsigned long` with radix control. |
-| `strtoll(str, end, base)` | `mstrtoll(str, end, base)` | Parses string to signed `long long` integer. |
-| `strtoull(str, end, base)` | `mstrtoull(str, end, base)` | Parses string to `unsigned long long` integer. |
-| `strtof(str, end)` | `mstrtof(str, end)` | Parses string to single-precision floating-point. |
-| `strtod(str, end)` | `mstrtod(str, end)` | Parses string to double-precision floating-point. |
-| `strtold(str, end)` | `mstrtold(str, end)` | Parses string to extended-precision `long double`. |
-
-### Randomization, Searching & Sorting
-
-| Standard C Routine | Custom C-- Macro | Functional Description |
-| --- | --- | --- |
-| `rand()` | `mrand()` | Generates pseudo-random integer up to `RAND_MAX`. |
-| `srand(seed)` | `msrand(seed)` | Initializes pseudo-random number generator seed. |
-| `qsort(base, cnt, size, cmp)` | `mqsort(base, cnt, size, cmp)` | Sorts array using Quick Sort algorithm. |
-| `bsearch(key, base, cnt, size, cmp)` | `mbsearch(key, base, cnt, size, cmp)` | Binary search over sorted array structure. |
-| `abs(x)` | `mabs(x)` | Computes absolute value of integer. |
-| `labs(x)` | `mlabs(x)` | Computes absolute value of long integer. |
-| `llabs(x)` | `mllabs(x)` | Computes absolute value of long long integer. |
-| `div(num, den)` | `mdiv(num, den)` | Computes quotient and remainder of integer division. |
-| `ldiv(num, den)` | `mldiv(num, den)` | Computes quotient and remainder of long division. |
-| `lldiv(num, den)` | `mlldiv(num, den)` | Computes quotient and remainder of long long division. |
-
----
-
-## 3. `<string.h>` — Memory & String Operations
-
-| Standard C Routine | Custom C-- Macro | Functional Description |
-| --- | --- | --- |
-| `strcpy(dst, src)` | `mstrcpy(dst, src)` | Copies null-terminated string to target buffer. |
-| `strncpy(dst, src, n)` | `mstrncpy(dst, src, n)` | Copies up to $n$ characters to destination buffer. |
-| `memcpy(dst, src, n)` | `mmemcpy(dst, src, n)` | Copies $n$ bytes between non-overlapping memory regions. |
-| `memmove(dst, src, n)` | `mmemmove(dst, src, n)` | Copies $n$ bytes safely handling overlapping regions. |
-| `strcat(dst, src)` | `mstrcat(dst, src)` | Concatenates source string onto end of destination buffer. |
-| `strncat(dst, src, n)` | `mstrncat(dst, src, n)` | Appends up to $n$ characters onto destination string. |
-| `strcmp(a, b)` | `mstrcmp(a, b)` | Lexicographically compares two strings (0 if identical). |
-| `strncmp(a, b, n)` | `mstrncmp(a, b, n)` | Compares first $n$ characters of two strings. |
-| `memcmp(a, b, n)` | `mmemcmp(a, b, n)` | Compares $n$ raw bytes of memory regions. |
-| `strchr(str, c)` | `mstrchr(str, c)` | Finds first occurrence of character `c` in string. |
-| `strrchr(str, c)` | `mstrrchr(str, c)` | Finds last occurrence of character `c` in string. |
-| `strstr(hay, needle)` | `mstrstr(hay, needle)` | Locates first occurrence of substring in main string. |
-| `strtok(str, delim)` | `mstrtok(str, delim)` | Tokenizes string based on specified delimiters. |
-| `strlen(str)` | `mstrlen(str)` | Returns character count of string excluding null terminator. |
-| `memset(ptr, val, n)` | `mmemset(ptr, val, n)` | Fills memory block with constant byte value. |
-| `strdup(str)` | `mstrdup(str)` | Duplicates string by allocating dynamic memory. |
-
----
-
-## 4. `<time.h>` — Date and Time Utilities
-
-| Standard C Routine | Custom C-- Macro | Functional Description |
-| --- | --- | --- |
-| `time(t)` | `mtime(t)` | Returns current UNIX Epoch timestamp in seconds. |
-| `clock()` | `mclock()` | Returns CPU time consumed by calling process. |
-| `difftime(t1, t0)` | `mdifftime(t1, t0)` | Computes difference in seconds between two timestamps. |
-| `mktime(tm)` | `mmktime(tm)` | Converts broken-down time structure to calendar timestamp. |
-| `strftime(buf, n, fmt, tm)` | `mstrftime(buf, n, fmt, tm)` | Formats broken-down time structure into custom text buffer. |
-| `gmtime(t)` | `mgmtime(t)` | Converts timestamp to UTC broken-down time structure. |
-| `localtime(t)` | `mlocaltime(t)` | Converts timestamp to local time broken-down structure. |
-
----
-
-## 5. `<ctype.h>` — Character Classification & Transformation
-
-All classification functions take a character byte and return a boolean status flag (non-zero for true, 0 for false).
-
-| Standard C Routine | Custom C-- Macro | Functional Description |
-| --- | --- | --- |
-| `isalpha(c)` | `misalpha(c)` | Checks if character is alphabetic (`A-Z`, `a-z`). |
-| `isdigit(c)` | `misdigit(c)` | Checks if character is decimal digit (`0-9`). |
-| `isalnum(c)` | `misalnum(c)` | Checks if character is alphanumeric. |
-| `isspace(c)` | `misspace(c)` | Checks if character is whitespace (space, tab, newline). |
-| `ispunct(c)` | `mispunct(c)` | Checks if character is punctuation symbol. |
-| `isupper(c)` / `islower(c)` | `misupper(c)` / `mislower(c)` | Checks for uppercase / lowercase letter. |
-| `toupper(c)` / `tolower(c)` | `mtoupper(c)` / `mtolower(c)` | Converts character to uppercase / lowercase. |
-
----
-
-## 6. Multi-Threading & Synchronization (`<threads.h>`)
-
-| Standard C Routine | Custom C-- Macro | Functional Description |
-| --- | --- | --- |
-| `thrd_create(t, func, arg)` | `mthrd_create(t, func, arg)` | Spawns parallel execution thread. |
-| `thrd_join(t, res)` | `mthrd_join(t, res)` | Blocks until target thread terminates. |
-| `thrd_detach(t)` | `mthrd_detach(t)` | Releases thread resources automatically upon exit. |
-| `mtx_init(m, type)` | `mmtx_init(m, type)` | Initializes mutual exclusion lock object. |
-| `mtx_lock(m)` | `mmtx_lock(m)` | Acquires mutex lock (blocks if claimed). |
-| `mtx_unlock(m)` | `mmtx_unlock(m)` | Releases acquired mutex lock. |
-| `cnd_init(c)` / `cnd_wait(c, m)` | `mcnd_init(c)` / `mcnd_wait(c, m)` | Condition variable initialization and blocking wait. |
-| `cnd_signal(c)` / `cnd_broadcast(c)` | `mcnd_signal(c)` / `mcnd_broadcast(c)` | Signals one or all threads waiting on condition. |
+main() {
+    safe_add(r, 10, 20);
+    if (ok(r)) {
+        moutf("sum = %llu\n", val(r));
+    }
+    mexit(0);
+}
 ```
+
+| Group | Names |
+| --- | --- |
+| Aliases | `u16` `u32` `u64` `i8` `i16` `i32` `i64` `f32` `f64` `word` |
+| Declare data | `cell64` `icell64` `cell64_init` `icell64_init` `slot64` `islot64` `slot64_init` `islot64_init` `buf_bytes` `text` |
+| Read and write | `val` `put` `ival` `iput` `flg` `put_flg` |
+| State | `ok` `bad` `heal` |
+| Unsigned math | `safe_add` `safe_sub` `safe_mul` `safe_div` `sat_add` `sat_sub` |
+| Signed math | `isafe_add` `isafe_sub` `iclamp` |
+| Error codes | `OK` `ERR_ZERO` `ERR_OVF` `ERR_UNF` `ERR_RANGE` |
+| Limits | `U64_MAX` `I64_MAX` `I64_MIN` |
+
+`safe_*` leaves the old value when it fails. `sat_*` clamps it to the limit.
+
+## `maybe.hmm`: tagged values (v0.1)
+
+A **maybe cell** is a value, a flag and a **tag** saying what it holds: `M_NONE`, `M_U64`, `M_I64`, `M_F64` or `M_PTR`.
+
+```c
+#include "stdc--.h"
+#include "maybe.hmm"
+
+num_arena()
+maybe_slot(a)
+maybe_slot(b)
+maybe_slot(s)
+
+export main;
+
+main() {
+    load_u64(a, 2);
+    load_u64(b, 3);
+    safe_add_m(s, a, b);
+    if (has_val(s)) {
+        moutf("sum = %llu\n", raw_val(s));
+    }
+    mexit(0);
+}
+```
+
+| Group | Names |
+| --- | --- |
+| Declare | `maybe_slot` `maybe_seed` |
+| Store | `load_u64` `load_i64` `load_f64` `load_f64_bits` `load_ptr` `nuke_val` `maybe_poison` |
+| Inspect | `has_val` `tag_is` `probe_tag` `raw_val` `raw_ival` `raw_fval` |
+| Math | `safe_add_m` `safe_sub_m` `isafe_add_m` `isafe_sub_m` |
+| Compare | `same_breed` (writes 1 or 0) |
+
+* Mixing tags gives `ERR_TYPE` and an empty result.
+* The cells and the scratch space are globals, so they are **not thread-safe**.
+* Not supported yet: multiply and divide wrappers, saturating wrappers, and math on `M_F64` or `M_PTR`.
