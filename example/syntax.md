@@ -60,7 +60,7 @@ Section names: `"text"` `"data"` `"rodata"` `"relrodata"` `"bss"`.
 ```c
 W_ a, b, c;          // local variables
 export main;         // accepted, but the parser ignores it
-import puts, DATA table;
+import puts, CLOSURE table;
 ```
 
 | `import` form | Meaning |
