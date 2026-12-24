@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 <#
 .SYNOPSIS
     GMM Installer / Updater (by DASKR).
@@ -36,24 +36,52 @@ $ProfileStart = '# >>> GMM MANUAL (managed by install-gmm.ps1) >>>'
 $ProfileEnd   = '# <<< GMM MANUAL (managed by install-gmm.ps1) <<<'
 
 function Write-Banner([string]$Version) {
-    # The file stays pure ASCII; '#' is drawn as a solid block at run time.
-    $block = [string][char]0x2588
-    $logo = @(
-        '    ######     ###    ###    ###    ###'
-        '   ##          ####  ####    ####  ####'
-        '   ##   ####   ## #### ##    ## #### ##'
-        '   ##     ##   ##  ##  ##    ##  ##  ##'
-        '    ######     ##      ##    ##      ##'
+    # The art is stored as Base64 so the script file stays pure ASCII.
+    $data = -join @(
+        '4qO/4qCb4qCb4qCb4qCb4qC74qGG4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA'
+        '4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA'
+        '4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCACuKgm+Kim+Kjv+Kgi+KigOKhvuKgg+KggOKggOKg'
+        'gOKggOKigOKjpOKjpOKgpOKgpOKjpOKjpOKjgOKjgOKjgOKjoOKgtuKhtuKjpOKjgOKjoOKgvuKh'
+        't+KjpuKjgOKjpOKjpOKhpOKgpOKgpuKipOKjpOKjhOKhgOKggOKioOKhtuKituKhhOKggOKggAri'
+        'oqDioZ/ioIHio7Tio7/ioqTioYTio7TiorbioLbioYbioIjiorfioYDioIDioIDioIDioIDiooDi'
+        'o63io6vioLXioKXioL3io4Tio53ioLXioo3io5jio4TioLPio6Tio4DioIDioIDiooDioaTioIri'
+        'o73ioIHioIDioLjio4fioIDior/ioIDioIAK4qC44qK34qO04qOk4qGk4qC+4qCH4qO94qCL4qC8'
+        '4qO34qCA4qCI4qK34qGE4qKA4qOk4qG24qCL4qCA4qOA4qGE4qCk4qCA4qGy4qGG4qCA4qCA4qCI'
+        '4qCZ4qGE4qCY4qKu4qKz4qG04qCv4qOA4qKg4qGP4qCA4qCA4qCA4qK74qCA4qK44qCH4qCACuKg'
+        'gOKggOKggOKggOKggOKggOKggOKgmeKgm+Kgi+KgieKigOKjtOKgn+KgieKir+KhnuKhoOKisuKg'
+        'ieKjvOKggOKggOKhsOKggeKhh+KigOKit+KggOKjhOKiteKggOKgiOKhn+KihOKggOKggOKgmeKi'
+        't+KjpOKjpOKjpOKhv+KiouKhv+KggOKggArioIDioIDioIDioIDioIDioIDioIDioIDioIDioIDi'
+        'o6DioJ/ioJHioIrioIHiobzio4zioqDior/iorjiorjioYDiorDioIHiobjioYfiobjio7jiorDi'
+        'oojioJjioYTioIDiorjioIDioqPioYDioIDioIjioq7ioqLio4/io6Tiob7ioIPioIDioIAK4qCA'
+        '4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qKw4qOv4qO04qCe4qGg4qO84qCB4qGY4qO+4qCP4qO/'
+        '4qKH4qOz4qO44qOe4qOA4qKx4qOn4qOL4qOe4qGc4qKz4qGH4qCA4qK44qCA4qKG4qKn4qCA4qCw'
+        '4qOE4qKP4qKn4qO+4qCB4qCA4qCA4qCACuKggOKggOKggOKggOKggOKggOKggOKggOKggOKgiOKi'
+        'ueKhj+KisOKggeKhu+KggOKhn+Khj+KgieKggOKjgOKggOKggOKggOKggOKjgOKggeKggOKgieKg'
+        'm+KiveKgh+KggOKjvOKhhuKgiOKhhuKgg+KggOKhj+Kgu+KjvuKjveKjh+KhgOKggOKggArioIDi'
+        'oIDioIDioIDioIDioIDioIDioIDioIDioIDiorjioIHioYfioIDioYfioYTio7/ioLfioL/ioL/i'
+        'oJvioIDioIDioIDioIDioJvioLvioL/ioL/ioL/ioZziooDiobTioZ/iorjio7jiobzioIDioIDi'
+        'oYfioIDioZ7ioYbiorvioJnioqbioIAK4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qK4'
+        '4qG24qKA4qO84qO/4qOs4qO94qCn4qCs4qCH4qCA4qCA4qCA4qCA4qCA4qCA4qKe4qOv4qOt4qK6'
+        '4qOU4qOq4qO+4qOk4qC64qGH4qKz4qCA4qKg4qOn4qG+4qCb4qCb4qC74qC24qCe4qCBCuKggOKg'
+        'gOKggOKggOKggOKggOKggOKggOKggOKggOKgmOKgt+Kiv+Kgn+KgieKhgOKgiOKipuKhgOKggOKg'
+        'gOKjoOKgluKgkuKgkuKipOKhgOKggOKigOKhvOKgv+Kih+Kho+KirOKjtuKgt+Kiv+KjpOKhvuKg'
+        'geKggOKggOKggOKggOKggOKggOKggArioIDioIDioIDioIDioIDioIDioIDioIDioIDioIDioIDi'
+        'oIDioJjioLfioL7ioLfioJbioJvioJvioLLioLbioL/ioKTio6TioKTioKTiorfio7bioIvioIDi'
+        'oIDioIDio7HioJ7ioIHioIDioIjioInioIDioIDioIDioIDioIDioIDioIDioIDioIAK4qCA4qCA'
+        '4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA4qCA'
+        '4qCA4qCA4qCA4qCA4qCA4qCA4qCJ4qCb4qCT4qCS4qCa4qCL4qCA4qCA4qCA4qCA4qCA4qCA4qCA'
+        '4qCA4qCA4qCA4qCA4qCA4qCA4qCA'
     )
+    try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+    $art = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($data))
     $colors = 'Magenta', 'Magenta', 'Blue', 'Cyan', 'Green'
+    $rows = $art -split "`n"
 
     Write-Host ''
-    Write-Host '   .  *    .      +     .    *   .     +' -ForegroundColor DarkGray
-    for ($i = 0; $i -lt $logo.Count; $i++) {
-        Write-Host $logo[$i].Replace('#', $block) -ForegroundColor $colors[$i]
-        Start-Sleep -Milliseconds 70
+    for ($i = 0; $i -lt $rows.Count; $i++) {
+        $color = $colors[[int][Math]::Floor($i * $colors.Count / $rows.Count)]
+        Write-Host $rows[$i] -ForegroundColor $color
     }
-    Write-Host '     +    .    *     .    +     .    *' -ForegroundColor DarkGray
 
     $line = '=' * 40
     Write-Host "   <$line>" -ForegroundColor DarkCyan
@@ -81,8 +109,19 @@ function Get-Asset($Release, [string]$Name) {
 }
 
 function Save-Asset($Asset, [string]$Path) {
-    Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $Path `
-        -Headers @{ 'User-Agent' = $UserAgent } -UseBasicParsing
+    Write-Host "  Downloading $($Asset.name) ($([Math]::Round($Asset.size / 1MB, 2)) MB)" -ForegroundColor DarkGray
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        # Shows progress; gives up if under 1 KB/s for 30 seconds, then retries.
+        & curl.exe -L --fail --progress-bar --connect-timeout 20 --speed-limit 1024 --speed-time 30 `
+            --retry 3 -A $UserAgent -o $Path $Asset.browser_download_url
+        if ($LASTEXITCODE -ne 0) {
+            throw "$($Asset.name): download failed (curl exit code $LASTEXITCODE). Check your connection or VPN."
+        }
+    }
+    else {
+        Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $Path `
+            -Headers @{ 'User-Agent' = $UserAgent } -UseBasicParsing -TimeoutSec 120
+    }
 
     $length = (Get-Item -LiteralPath $Path).Length
     if ($length -eq 0 -or $length -ne [int64]$Asset.size) {
