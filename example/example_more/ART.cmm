@@ -1,0 +1,127 @@
+
+#include "Cmm.h"
+#include "stdc--.h"
+#include "type.hmm"
+
+section "data" { point_info: bits64 0; }
+section "data" { ok_msg: bits8[] "info ok\0"; }
+#define CP_UTF8 65001
+CLOSURE(p1, point, 3, 4);
+CLOSURE(unit, point);
+CLOSURE(p2, point, -5, 0xff);
+
+Clink(
+#include <stdio.h>
+#include <stdlib.h>
+#include <windows.h>
+
+#ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
+#define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
+#endif
+
+int Iadd(int a, int b) {
+    return a + b;
+}
+
+void clear_powershell(void) {
+    Sleep(2500);
+    printf("\x1b[2J\x1b[3J\x1b[H");
+    fflush(stdout);
+}
+
+void enable_ansi_windows(void) {
+    HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+
+    if (hOut == INVALID_HANDLE_VALUE)
+        return;
+
+    DWORD mode = 0;
+
+    if (GetConsoleMode(hOut, &mode)) {
+        SetConsoleMode(
+            hOut,
+            mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING
+        );
+    }
+}
+
+void print_colored_braille(void) {
+
+    static const char *lines[] = {
+        "⣿⠛⠛⠛⠛⠻⡆⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+        "⠛⢛⣿⠋⢀⡾⠃⠀⠀⠀⠀⢀⣤⣤⠤⠤⣤⣤⣀⣀⣀⣠⠶⡶⣤⣀⣠⠾⡷⣦⣀⣤⣤⡤⠤⠦⢤⣤⣄⡀⠀⢠⡶⢶⡄⠀⠀",
+        "⢠⡟⠁⣴⣿⢤⡄⣴⢶⠶⡆⠈⢷⡀⠀⠀⠀⠀⢀⣭⣫⠵⠥⠽⣄⣝⠵⢍⣘⣄⠳⣤⣀⠀⠀⢀⡤⠊⣽⠁⠀⠸⣇⠀⢿⠀⠀",
+        "⠸⢷⣴⣤⡤⠾⠇⣽⠋⠼⣷⠀⠈⢷⡄⢀⣤⡶⠋⠀⣀⡄⠤⠀⡲⡆⠀⠀⠈⠙⡄⠘⢮⢳⡴⠯⣀⢠⡏⠀⠀⠀⢻⠀⢸⠇⠀",
+        "⠀⠀⠀⠀⠀⠀⠀⠙⠛⠋⠉⢀⣴⠟⠉⢯⡞⡠⢲⠉⣼⠀⠀⡰⠁⡇⢀⢷⠀⣄⢵⠀⠈⡟⢄⠀⠀⠙⢷⣤⣤⣤⡿⢢⡿⠀⠀",
+        "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣠⠟⠑⠊⠁⡼⣌⢠⢿⢸⢸⡀⢰⠁⡸⡇⡸⣸⢰⢈⠘⡄⠀⢸⠀⢣⡀⠀⠈⢮⢢⣏⣤⡾⠃⠀⠀",
+        "⠀⠀⠀⠀⠀⠀⠀⠀⠀⢰⣯⣴⠞⡠⣼⠁⡘⣾⠏⣿⢇⣳⣸⣞⣀⢱⣧⣋⣞⡜⢳⡇⠀⢸⠀⢆⢧⠀⠰⣄⢏⢧⣾⠁⠀⠀⠀",
+        "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⢹⡏⢰⠁⡻⠀⡟⡏⠉⠀⣀⠀⠀⠀⠀⣀⠁⠀⠉⠛⢽⠇⠀⣼⡆⠈⡆⠃⠀⡏⠻⣾⣽⣇⡀⠀⠀",
+        "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⠁⡇⠀⡇⡄⣿⠷⠿⠿⠛⠀⠀⠀⠀⠛⠻⠿⠿⠿⡜⢀⡴⡟⢸⣸⡼⠀⠀⡇⠀⡞⡆⢻⠙⢦⠀",
+        "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡶⢀⣼⣿⣬⣽⠧⠬⠇⠀⠀⠀⠀⠀⠀⢞⣯⣭⢺⣔⣪⣾⣤⠺⡇⢳⠀⢠⣧⡾⠛⠛⠻⠶⠞⠁",
+        "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⠷⢿⠟⠉⡀⠈⢦⡀⠀⠀⣠⠖⠒⠒⢤⡀⠀⢀⡼⠿⢇⡣⢬⣶⠷⢿⣤⡾⠁⠀⠀⠀⠀⠀⠀⠀",
+        "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⠷⠾⠷⠖⠛⠛⠲⠶⠿⠤⣤⠤⠤⢷⣶⠋⠀⠀⠀⣱⠞⠁⠀⠈⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+        "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠛⠓⠒⠚⠋⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀"
+    };
+
+    const int line_count =
+        sizeof(lines) / sizeof(lines[0]);
+
+    const int r1 = 180, g1 = 90, b1 = 255;
+    const int r2 = 40,  g2 = 220, b2 = 255;
+
+    for (int i = 0; i < line_count; i++) {
+
+        float t = (float)i / (line_count - 1);
+
+        int r = (int)(r1 + (r2 - r1) * t);
+        int g = (int)(g1 + (g2 - g1) * t);
+        int b = (int)(b1 + (b2 - b1) * t);
+
+        printf(
+            "\x1b[38;2;%d;%d;%dm%s\n",
+            r, g, b, lines[i]
+        );
+    }
+
+    printf("\x1b[0m");
+    fflush(stdout);
+}
+)
+
+export main;
+
+main() {
+    CInt r;
+    CInt y;
+
+    moutf("%ld %ld\n", W_[p1 + 8], W_[p1 + 16]);
+    moutf("%ld %ld\n", W_[p2 + 8], W_[p2 + 16]);
+
+    if (W_[unit] == point_info) {
+        mout(ok_msg "ptr");
+    }
+
+    (r) = ffi Iadd(2, 3);
+    y = %add(8, 9);
+
+    moutf("num = %d\n", r);
+    moutf("num = %d\n", y);
+
+    jump clear[];
+}
+
+clear() {
+    word A, B;
+
+    ffi clear_powershell();
+
+    jump hi[];
+}
+
+hi() {
+    ffi enable_ansi_windows();
+    ffi SetConsoleOutputCP(CP_UTF8);
+    ffi print_colored_braille();
+
+    mexit(0);
+}
