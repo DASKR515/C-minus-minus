@@ -11,8 +11,6 @@ CLOSURE(unit, point);
 CLOSURE(p2, point, -5, 0xff);
 
 Clink(
-#include <stdio.h>
-#include <stdlib.h>
 #include <windows.h>
 
 #ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
