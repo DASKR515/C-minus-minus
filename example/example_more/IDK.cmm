@@ -1,0 +1,78 @@
+#include "Cmm.h"
+#include "stdc--.h"
+
+section "data" { src_s: bits8[] "   hello   world   exam  test  \0"; }
+section "data" { fmt_s: bits8[] "%s\n\0"; }
+section "bss"  { tab_p: bits64; }
+
+export main;
+main() {
+    bits64 p;
+    bits64 n;
+    bits64 k;
+    bits64 i;
+    bits64 w;
+    bits64 c;
+    bits64 rc;
+    bits64 tab;
+
+    rc = 0;
+    (n) = mstrlen(src_s);
+    (tab) = mnew((n / 2 + 2) * 8);
+    bits64[tab_p] = tab;
+    if (tab == 0) { mexit(1); }
+
+    p = src_s;
+    k = 0;
+
+L_skip:
+    c = %zx64(bits8[p]);
+    if (c == 0)  { goto L_end; }
+    if (c == 32) { p = p + 1; goto L_skip; }
+    if (c == 9)  { p = p + 1; goto L_skip; }
+    if (c == 10) { p = p + 1; goto L_skip; }
+
+    n = 0;
+L_len:
+    c = %zx64(bits8[p + n]);
+    if (c == 0)  { goto L_take; }
+    if (c == 32) { goto L_take; }
+    if (c == 9)  { goto L_take; }
+    if (c == 10) { goto L_take; }
+    n = n + 1;
+    goto L_len;
+
+L_take:
+    (w) = mnew(n + 1);
+    if (w == 0) { rc = 1; goto L_free_words; }
+    mmemcpy(w, p, n);
+    bits8[w + n] = 0;
+    bits64[tab + k * 8] = w;
+    k = k + 1;
+    p = p + n;
+    goto L_skip;
+
+L_end:
+    bits64[tab + k * 8] = 0;
+
+    i = 0;
+L_out:
+    w = bits64[tab + i * 8];
+    if (w == 0) { goto L_free_words; }
+    mout(w);
+    i = i + 1;
+    goto L_out;
+
+L_free_words:
+    i = 0;
+L_free_loop:
+    if (i >= k) { goto L_done; }
+    mfree(bits64[tab + i * 8]);
+    i = i + 1;
+    goto L_free_loop;
+
+L_done:
+    mfree(tab);
+    bits64[tab_p] = 0;
+    mexit(rc);
+}
